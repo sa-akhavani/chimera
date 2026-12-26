@@ -1,0 +1,239 @@
+"""Mutation lineage, and the pruning rule.
+
+From the plan: *for each mutation, if we find something from a mutation, we
+stop mutating on top of that, to avoid duplicate structures.*
+
+Why it matters. Plain T-Reqs draws a seed, mutates, sends, and repeats. If a
+mutation finds a real split -- say a bare CR inside a multipart boundary -- then
+every further mutation layered on top of that input inherits the bare CR and
+reproduces the same split. The campaign then spends its remaining budget
+re-finding one bug, and the report is thousands of witnesses to six root causes.
+
+The rule here: a node that yields a finding is **closed**. It is kept as
+evidence but never used as a parent again. Exploration continues from benign
+siblings, so budget flows toward structures whose behaviour is still unknown.
+
+Two further guards layer on top:
+
+* **shape coverage** -- a derived structure already tested is not re-derived,
+  even by a different seed, so the fleet is not asked the same question twice.
+* **signature dedup** -- two findings with the same behavioural signature
+  collapse into one cluster with several witnesses, however different the
+  inputs that reached them look.
+"""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+from enum import Enum
+
+
+class NodeStatus(str, Enum):
+    PENDING = "pending"
+    """Generated, not yet judged."""
+
+    BENIGN = "benign"
+    """Judged, no finding. The only status eligible to be a parent."""
+
+    FINDING = "finding"
+    """Produced a finding. Closed for descent."""
+
+    PRUNED = "pruned"
+    """Closed because an ancestor produced a finding, or the shape was already
+    covered. Never sent."""
+
+    FAILED = "failed"
+    """Could not be rendered or delivered."""
+
+
+@dataclass
+class LineageNode:
+    input_id: str
+    seed: int
+    parent_id: str | None
+    generation: int
+    shape_digest: str
+    mutation_log: list[str] = field(default_factory=list)
+    status: NodeStatus = NodeStatus.PENDING
+    signature: str | None = None
+    finding_class: str | None = None
+    children: list[str] = field(default_factory=list)
+
+    @property
+    def open_for_descent(self) -> bool:
+        return self.status is NodeStatus.BENIGN
+
+
+@dataclass
+class FindingCluster:
+    """One behavioural signature and every input that reached it."""
+
+    signature: str
+    finding_class: str
+    first_input_id: str
+    witnesses: list[str] = field(default_factory=list)
+
+    @property
+    def witness_count(self) -> int:
+        return len(self.witnesses)
+
+
+class LineageLedger:
+    """Tracks the mutation tree and decides what may be mutated next."""
+
+    def __init__(self, dedup_shapes: bool = True) -> None:
+        self.nodes: dict[str, LineageNode] = {}
+        self.clusters: dict[str, FindingCluster] = {}
+        self.seen_shapes: set[str] = set()
+        self.dedup_shapes = dedup_shapes
+        self._counter = 0
+
+    # ---- registration -----------------------------------------------------
+
+    def next_id(self, prefix: str = "i") -> str:
+        self._counter += 1
+        return f"{prefix}{self._counter:07d}"
+
+    def register(
+        self,
+        seed: int,
+        shape_digest: str,
+        parent_id: str | None = None,
+        mutation_log: list[str] | None = None,
+    ) -> LineageNode:
+        """Add a node. Pre-pruned if its ancestor is closed or its shape is old."""
+        node = LineageNode(
+            input_id=self.next_id(),
+            seed=seed,
+            parent_id=parent_id,
+            generation=(self.nodes[parent_id].generation + 1) if parent_id else 0,
+            shape_digest=shape_digest,
+            mutation_log=list(mutation_log or []),
+        )
+
+        if parent_id is not None:
+            parent = self.nodes[parent_id]
+            parent.children.append(node.input_id)
+            if not parent.open_for_descent:
+                # Belt and braces: the scheduler should never have chosen this
+                # parent, but a resumed campaign can race against a late verdict.
+                node.status = NodeStatus.PRUNED
+
+        if (
+            node.status is NodeStatus.PENDING
+            and self.dedup_shapes
+            and shape_digest in self.seen_shapes
+        ):
+            node.status = NodeStatus.PRUNED
+
+        self.seen_shapes.add(shape_digest)
+        self.nodes[node.input_id] = node
+        return node
+
+    # ---- verdict recording ------------------------------------------------
+
+    def record_benign(self, input_id: str) -> None:
+        self.nodes[input_id].status = NodeStatus.BENIGN
+
+    def record_failed(self, input_id: str, reason: str = "") -> None:
+        node = self.nodes[input_id]
+        node.status = NodeStatus.FAILED
+        if reason:
+            node.finding_class = f"failed:{reason}"[:120]
+
+    def record_finding(
+        self, input_id: str, signature: str, finding_class: str
+    ) -> tuple[FindingCluster, bool]:
+        """Close a node and attach it to its signature cluster.
+
+        Returns ``(cluster, is_new)``. The flag is returned rather than left for
+        the caller to infer from ``witness_count``: the cluster is live and
+        keeps accumulating witnesses, so a count read later says nothing about
+        whether *this* call discovered the behaviour.
+        """
+        node = self.nodes[input_id]
+        node.status = NodeStatus.FINDING
+        node.signature = signature
+        node.finding_class = finding_class
+
+        cluster = self.clusters.get(signature)
+        is_new = cluster is None
+        if cluster is None:
+            cluster = FindingCluster(
+                signature=signature,
+                finding_class=finding_class,
+                first_input_id=input_id,
+            )
+            self.clusters[signature] = cluster
+        cluster.witnesses.append(input_id)
+
+        # Close the subtree below it too: anything already queued under this
+        # node inherits the structure that caused the finding.
+        self._prune_descendants(input_id)
+        return cluster, is_new
+
+    def _prune_descendants(self, input_id: str) -> None:
+        stack = list(self.nodes[input_id].children)
+        while stack:
+            child_id = stack.pop()
+            child = self.nodes.get(child_id)
+            if child is None or child.status is NodeStatus.FINDING:
+                continue
+            if child.status in (NodeStatus.PENDING, NodeStatus.BENIGN):
+                child.status = NodeStatus.PRUNED
+            stack.extend(child.children)
+
+    # ---- scheduling -------------------------------------------------------
+
+    def descent_candidates(self, max_generation: int | None = None) -> list[LineageNode]:
+        return [
+            n
+            for n in self.nodes.values()
+            if n.open_for_descent
+            and (max_generation is None or n.generation < max_generation)
+        ]
+
+    def choose_parent(
+        self,
+        rng: random.Random,
+        max_generation: int | None = None,
+        depth_bias: float = 0.5,
+    ) -> LineageNode | None:
+        """Pick a node to mutate from.
+
+        ``depth_bias`` in [0, 1] trades breadth for depth: 0 samples uniformly,
+        1 always takes the deepest open node. Deep descent stacks mutations and
+        reaches stranger inputs; shallow keeps structural diversity. The default
+        sits in the middle because a campaign wants both.
+        """
+        candidates = self.descent_candidates(max_generation)
+        if not candidates:
+            return None
+        if depth_bias <= 0 or rng.random() > depth_bias:
+            return rng.choice(candidates)
+        deepest = max(n.generation for n in candidates)
+        return rng.choice([n for n in candidates if n.generation == deepest])
+
+    # ---- reporting --------------------------------------------------------
+
+    def stats(self) -> dict[str, int]:
+        counts = dict.fromkeys((s.value for s in NodeStatus), 0)
+        for node in self.nodes.values():
+            counts[node.status.value] += 1
+        counts["total"] = len(self.nodes)
+        counts["clusters"] = len(self.clusters)
+        counts["witnesses"] = sum(c.witness_count for c in self.clusters.values())
+        return counts
+
+    def pruning_yield(self) -> float:
+        """Findings per distinct signature.
+
+        1.0 means every finding was a distinct bug. A large number means the
+        campaign is re-finding the same thing and the pruning is not biting --
+        worth checking before trusting a run's headline count.
+        """
+        if not self.clusters:
+            return 0.0
+        witnesses = sum(c.witness_count for c in self.clusters.values())
+        return witnesses / len(self.clusters)

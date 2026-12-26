@@ -1,0 +1,121 @@
+# application/x-www-form-urlencoded.
+#
+# A simpler format than multipart, and for that reason a better place to isolate
+# *decoder* disagreement: there is no delimiter structure to hide behind, so a
+# split here is almost always about percent-decoding or separator handling.
+#
+# The spec situation is genuinely messy, which is the opportunity. The format is
+# defined normatively by the WHATWG URL Standard, not by an RFC; RFC 3986 governs
+# percent-encoding but says nothing about '+' meaning space, and nothing about
+# what a key with no '=' means. Every framework resolved those on its own.
+
+name: urlencoded-core
+start: "<start>"
+
+provenance:
+  author: hand-written
+  basis: "RFC 3986 §2 (percent-encoding); WHATWG URL application/x-www-form-urlencoded"
+
+mutation:
+  min: 1
+  max: 2
+  char_pool: framing
+  symbols:
+    "<pair-sep>": string
+    "<kv-sep>": string
+    "<canary-key>": string
+    "<pct>": string
+    "<body>": tree
+
+rules:
+  "<start>":
+    alternatives: ["<request>"]
+
+  "<request>":
+    rfc: "9112"
+    section: "2.1"
+    alternatives: ["<request-line><headers>\r\n<body>"]
+
+  "<request-line>":
+    alternatives: ["POST _URI_ HTTP/1.1\r\n"]
+
+  "<headers>":
+    alternatives:
+      - "Host: _HOST_\r\nX-Chimera-Id: _REQUEST_ID_\r\nContent-Type: <content-type>\r\nContent-Length: _CONTENT_LENGTH_\r\nConnection: close\r\n"
+
+  "<content-type>":
+    rfc: "2045"
+    section: "5.1"
+    note: "Charset and spurious parameters on a type that defines neither."
+    alternatives:
+      - "(application/x-www-form-urlencoded, opt(prob=0.6))"
+      - "application/x-www-form-urlencoded; charset=utf-8"
+      - "application/x-www-form-urlencoded;"
+      - "APPLICATION/X-WWW-FORM-URLENCODED"
+      - "application/x-www-form-urlencoded ; charset=\"utf-8\""
+      - "text/plain"
+
+  "<body>":
+    alternatives:
+      - "(<canary-key><kv-sep>_CANARY_VALUE_, opt(prob=0.4))"
+      - "<canary-key><kv-sep>_CANARY_VALUE_<pair-sep>decoy=d"
+      - "<canary-key><kv-sep>_CANARY_VALUE_<pair-sep><canary-key><kv-sep>shadow"
+      - "<pair-sep><canary-key><kv-sep>_CANARY_VALUE_"
+      - "<canary-key><kv-sep>_CANARY_VALUE_<pair-sep>"
+      - "<orphan><pair-sep><canary-key><kv-sep>_CANARY_VALUE_"
+
+  "<canary-key>":
+    note: >-
+      The canary field name, variously encoded. A parser that percent-decodes
+      the key reports 'chimera_f1'; one that does not reports the literal
+      '%63himera_f1'. Both accept -- and they disagree about the data.
+    alternatives:
+      - "(_CANARY_NAME_, opt(prob=0.5))"
+      - "%63himera_f1"
+      - "%43HIMERA_F1"
+      - " _CANARY_NAME_"
+      - "_CANARY_NAME_ "
+      - "_CANARY_NAME_<pct>"
+      - "_CANARY_NAME_[0]"
+      - "_CANARY_NAME_%00ignored"
+
+  "<kv-sep>":
+    note: "'=' is the normative separator. Absent, doubled or padded is undefined."
+    alternatives:
+      - "(=, opt(prob=0.7))"
+      - "=="
+      - " = "
+      - "%3D"
+      - ""
+
+  "<pair-sep>":
+    note: >-
+      '&' separates pairs. ';' was recommended by HTML 4.01 and is still
+      accepted by some parsers -- a genuine 20-year-old split.
+    alternatives:
+      - "(&, opt(prob=0.6))"
+      - ";"
+      - "&amp;"
+      - "&&"
+      - "\n"
+
+  "<orphan>":
+    note: "A key with no value. Treated as empty-string, as null, or dropped."
+    alternatives: ["lonely", "lonely=", "=lonely"]
+
+  "<pct>":
+    rfc: "3986"
+    section: "2.1"
+    note: >-
+      Malformed and edge percent sequences. A truncated escape at the end of
+      input is the classic decoder divergence: raise, drop, or pass through.
+    alternatives:
+      - "%"
+      - "%2"
+      - "%zz"
+      - "%%41"
+      - "%u0041"
+      - "+"
+      - "%20"
+      - "%C0%AF"
+      - "%ED%A0%80"

@@ -1,0 +1,6 @@
+{
+  "name": "chimera-report",
+  "version": "0.1.0",
+  "main": "report.js",
+  "private": true
+}

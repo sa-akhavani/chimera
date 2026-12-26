@@ -1,0 +1,183 @@
+// go-fiber target: fasthttp.
+//
+// The most valuable Go slot on the fleet. fasthttp is a complete,
+// independent reimplementation of HTTP/1.1 -- it does not use net/http at all
+// -- so it is the one Go target whose disagreements with the other two are
+// about the protocol parser rather than framework glue.
+package main
+
+import (
+	"net/url"
+	"os"
+	"runtime"
+	"strings"
+
+	"github.com/gofiber/fiber/v2"
+)
+
+const target = "go-fiber"
+const maxValue = 4096
+
+type Field struct {
+	Name           string  `json:"name"`
+	Value          string  `json:"value"`
+	Kind           string  `json:"kind"`
+	Filename       *string `json:"filename"`
+	ValueTruncated bool    `json:"value_truncated"`
+}
+
+type Report struct {
+	Target           string  `json:"target"`
+	Lang             string  `json:"lang"`
+	Framework        string  `json:"framework"`
+	FrameworkVersion string  `json:"framework_version"`
+	Parser           string  `json:"parser"`
+	RequestID        string  `json:"request_id"`
+	Method           string  `json:"method"`
+	Path             string  `json:"path"`
+	ContentType      *string `json:"content_type"`
+	BodyLen          int     `json:"body_len"`
+	Fields           []Field `json:"fields"`
+	ParseError       *string `json:"parse_error"`
+}
+
+func mkField(name, value, kind string, filename *string) Field {
+	truncated := len(value) > maxValue
+	if truncated {
+		value = value[:maxValue]
+	}
+	return Field{Name: name, Value: value, Kind: kind, Filename: filename, ValueTruncated: truncated}
+}
+
+func errPtr(err error) *string {
+	if err == nil {
+		return nil
+	}
+	s := err.Error()
+	if len(s) > 400 {
+		s = s[:400]
+	}
+	return &s
+}
+
+func strPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func handler(c *fiber.Ctx) error {
+	fields := []Field{}
+	var parseErr error
+
+	ctype := string(c.Request().Header.ContentType())
+	body := c.Body()
+
+	switch {
+	case strings.Contains(strings.ToLower(ctype), "multipart/"):
+		// Caveat, recorded here because it affects how a finding must be read:
+		// fasthttp exposes parts as maps, and Go randomises map iteration, so
+		// true emission order is not recoverable from this API. Keys are sorted
+		// for determinism. A reordering finding involving go-fiber therefore
+		// needs confirmation against the raw bytes before it is believed; an
+		// accept/reject or content finding is unaffected.
+		form, err := c.MultipartForm()
+		if err != nil {
+			parseErr = err
+			break
+		}
+		for _, name := range sortedKeys(form.Value) {
+			for _, value := range form.Value[name] {
+				fields = append(fields, mkField(name, value, "text", nil))
+			}
+		}
+		for _, name := range sortedKeys(form.File) {
+			for _, fh := range form.File[name] {
+				fn := fh.Filename
+				content := make([]byte, 0)
+				if opened, oerr := fh.Open(); oerr == nil {
+					buf := make([]byte, fh.Size)
+					n, _ := opened.Read(buf)
+					content = buf[:n]
+					opened.Close()
+				}
+				fields = append(fields, mkField(name, string(content), "file", &fn))
+			}
+		}
+
+	case strings.Contains(strings.ToLower(ctype), "urlencoded"):
+		for _, pair := range strings.Split(string(body), "&") {
+			if pair == "" {
+				continue
+			}
+			rawName, rawValue, _ := strings.Cut(pair, "=")
+			name, errN := url.QueryUnescape(rawName)
+			value, errV := url.QueryUnescape(rawValue)
+			if errN != nil || errV != nil {
+				if parseErr == nil {
+					if errN != nil {
+						parseErr = errN
+					} else {
+						parseErr = errV
+					}
+				}
+				continue
+			}
+			fields = append(fields, mkField(name, value, "text", nil))
+		}
+	}
+
+	rep := Report{
+		Target: target, Lang: "go", Framework: "fiber",
+		FrameworkVersion: runtime.Version(), Parser: "fasthttp",
+		RequestID: c.Get("X-Chimera-Id"),
+		Method:    c.Method(), Path: c.Path(),
+		ContentType: strPtr(ctype), BodyLen: len(body),
+		Fields: fields, ParseError: errPtr(parseErr),
+	}
+
+	return c.Status(fiber.StatusOK).JSON(rep)
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	for i := 1; i < len(keys); i++ {
+		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
+			keys[j], keys[j-1] = keys[j-1], keys[j]
+		}
+	}
+	return keys
+}
+
+// listenAddr honours PORT so the fleet also runs under host networking, where
+// every target shares one namespace and cannot all bind 8080.
+func listenAddr() string {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	return "0.0.0.0:" + port
+}
+
+func main() {
+	app := fiber.New(fiber.Config{
+		DisableStartupMessage: true,
+		BodyLimit:             10 << 20,
+		// Never answer with Fiber's own error page: the oracle needs a report.
+		ErrorHandler: func(c *fiber.Ctx, err error) error {
+			return c.Status(fiber.StatusOK).JSON(Report{
+				Target: target, Lang: "go", Framework: "fiber",
+				Parser: "fasthttp", Fields: []Field{},
+				Method: c.Method(), Path: c.Path(),
+				ParseError: errPtr(err),
+			})
+		},
+	})
+	app.All("/*", handler)
+	app.All("/", handler)
+	_ = app.Listen(listenAddr())
+}

@@ -1,0 +1,15 @@
+[package]
+name = "chimera-rust-actix"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+actix-web = "4.9"
+actix-multipart = "0.7"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+urlencoding = "2.1"
+
+[profile.release]
+opt-level = 1
+debug = false

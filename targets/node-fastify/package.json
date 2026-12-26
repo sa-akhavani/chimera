@@ -1,0 +1,9 @@
+{
+  "name": "chimera-node-fastify",
+  "private": true,
+  "dependencies": {
+    "fastify": "5.2.1",
+    "@fastify/multipart": "9.0.3",
+    "@fastify/formbody": "8.0.2"
+  }
+}

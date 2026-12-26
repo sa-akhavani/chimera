@@ -1,0 +1,192 @@
+# Hand-written seed pack: multipart/form-data body parsing.
+#
+# This is the baseline the brain extends, and the reference for the format. It
+# is deliberately small and deliberately pointed: every rule below sits on a
+# specific ambiguity in RFC 2046 §5.1 or RFC 7578, not on valid syntax.
+#
+# The canary field is always emitted first, because the oracle's success
+# criterion is "did the parser recover the FIRST field intact".
+
+name: multipart-core
+start: "<start>"
+
+provenance:
+  author: hand-written
+  basis: "RFC 2046 §5.1, RFC 7578 §4, RFC 2045 §5"
+
+mutation:
+  min: 1
+  max: 2
+  # Framing bytes only: CR, LF, tab, space, colon, semicolon, dash, quote,
+  # equals, comma, NUL. A single edit from this pool at a delimiter position
+  # is the highest-yield mutation in this domain -- a random printable byte in
+  # the middle of a field value mostly just changes the value.
+  char_pool: framing
+  symbols:
+    "<boundary-decl>": string
+    "<ct-params>": string
+    "<part-sep>": string
+    "<close-delim>": string
+    "<disposition>": string
+    "<part-headers>": tree
+    "<body>": tree
+
+rules:
+  "<start>":
+    alternatives: ["<request>"]
+
+  "<request>":
+    rfc: "9112"
+    section: "2.1"
+    alternatives: ["<request-line><headers>\r\n<body>"]
+
+  "<request-line>":
+    rfc: "9112"
+    section: "3"
+    alternatives: ["POST _URI_ HTTP/1.1\r\n"]
+
+  "<headers>":
+    rfc: "9112"
+    section: "5"
+    alternatives:
+      - "Host: _HOST_\r\nX-Chimera-Id: _REQUEST_ID_\r\nContent-Type: <content-type>\r\nContent-Length: _CONTENT_LENGTH_\r\nConnection: close\r\n"
+
+  "<content-type>":
+    rfc: "2045"
+    section: "5.1"
+    note: "Parameter spelling and quoting around boundary= is where parsers first diverge."
+    alternatives:
+      - "(multipart/form-data<ct-params>, opt(prob=0.7))"
+      - "multipart/form-data<ct-params>; charset=utf-8"
+      - "multipart/form-data<ct-params>; boundary=decoy"
+      - "MULTIPART/FORM-DATA<ct-params>"
+      - "multipart/form-data<ct-params><ct-params>"
+
+  "<ct-params>":
+    rfc: "2046"
+    section: "5.1.1"
+    note: >-
+      boundary= spellings. RFC 2046 allows a quoted-string; whitespace handling
+      around the value and inside the quotes is where Werkzeug, busboy, Rack and
+      php-src have historically disagreed.
+    alternatives:
+      - "(; boundary=<boundary-decl>, opt(prob=0.5))"
+      - "; boundary=\"<boundary-decl>\""
+      - ";boundary=<boundary-decl>"
+      - "; boundary =<boundary-decl>"
+      - "; boundary= <boundary-decl>"
+      - "; BOUNDARY=<boundary-decl>"
+      - "; boundary=\"<boundary-decl>"
+      - "; boundary=<boundary-decl>;"
+
+  "<boundary-decl>":
+    rfc: "2046"
+    section: "5.1.1"
+    note: >-
+      The declared boundary token. Trailing whitespace is significant: RFC 2046
+      says the delimiter is the boundary with trailing space stripped, which
+      several parsers do not implement.
+    alternatives:
+      - "(_BOUNDARY_, opt(prob=0.6))"
+      - "_BOUNDARY_ "
+      - "_BOUNDARY_\t"
+      - "_BOUNDARY_--"
+      - "-_BOUNDARY_"
+
+  "<body>":
+    rfc: "7578"
+    section: "4.1"
+    alternatives:
+      - "(<preamble><part-sep><part><close-delim>, opt(prob=0.6))"
+      - "<part-sep><part><part-sep><decoy-part><close-delim>"
+      - "<part-sep><part><close-delim><epilogue>"
+      - "<part-sep><part>"
+
+  "<preamble>":
+    rfc: "2046"
+    section: "5.1.1"
+    note: "Text before the first delimiter must be ignored. Some parsers scan it for parts."
+    alternatives:
+      - "(, opt(prob=0.8))"
+      - "preamble text\r\n"
+      - "--_BOUNDARY_notquite\r\n"
+
+  "<part-sep>":
+    rfc: "2046"
+    section: "5.1.1"
+    note: >-
+      The delimiter is CRLF + '--' + boundary. The leading CRLF is part of the
+      delimiter, not the preceding body -- a distinction parsers get wrong in
+      both directions.
+    alternatives:
+      - "(--_BOUNDARY_\r\n, opt(prob=0.55))"
+      - "--_BOUNDARY_\n"
+      - "--_BOUNDARY_\r"
+      - "--_BOUNDARY_ \r\n"
+      - "--_BOUNDARY_\t\r\n"
+      - "---_BOUNDARY_\r\n"
+      - "--_BOUNDARY_--\r\n"
+
+  "<close-delim>":
+    rfc: "2046"
+    section: "5.1.1"
+    note: "Close delimiter is delimiter + '--'. Absent or malformed close is a classic split."
+    alternatives:
+      - "(\r\n--_BOUNDARY_--\r\n, opt(prob=0.6))"
+      - "\r\n--_BOUNDARY_--"
+      - "\n--_BOUNDARY_--\n"
+      - "\r\n--_BOUNDARY_-\r\n"
+      - "\r\n--_BOUNDARY_--  \r\n"
+      - ""
+
+  "<epilogue>":
+    rfc: "2046"
+    section: "5.1.1"
+    alternatives:
+      - "trailing epilogue\r\n"
+      - "--_BOUNDARY_\r\nContent-Disposition: form-data; name=\"after\"\r\n\r\nafter\r\n"
+
+  "<part>":
+    rfc: "7578"
+    section: "4.2"
+    alternatives: ["<part-headers>\r\n_CANARY_VALUE_"]
+
+  "<part-headers>":
+    rfc: "7578"
+    section: "4.2"
+    note: "Each part must carry Content-Disposition: form-data with a name parameter."
+    alternatives:
+      - "(Content-Disposition: <disposition>\r\n, opt(prob=0.5))"
+      - "Content-Disposition: <disposition>\r\nContent-Type: text/plain\r\n"
+      - "content-disposition: <disposition>\r\n"
+      - "Content-Disposition: <disposition>\r\nContent-Disposition: form-data; name=\"shadow\"\r\n"
+      - "X-Pad: pad\r\nContent-Disposition: <disposition>\r\n"
+      - "Content-Disposition: <disposition>\r\n Content-Type: text/plain\r\n"
+
+  "<disposition>":
+    rfc: "7578"
+    section: "4.2"
+    note: >-
+      name= spellings. The quoted form is normative; the bare token, the
+      whitespace-padded form and the duplicated parameter are all accepted by
+      some parsers and rejected by others.
+    alternatives:
+      - "(form-data; name=\"_CANARY_NAME_\", opt(prob=0.45))"
+      - "form-data; name=_CANARY_NAME_"
+      - "form-data; name =\"_CANARY_NAME_\""
+      - "form-data;name=\"_CANARY_NAME_\""
+      - "form-data; name=\"_CANARY_NAME_\" "
+      - "form-data; name=\"_CANARY_NAME_\";"
+      - "form-data; NAME=\"_CANARY_NAME_\""
+      - "form-data; name=\"_CANARY_NAME_\"; name=\"shadow\""
+      - "form-data; name=\"_CANARY_NAME_\"; filename=\"f.txt\""
+      - "form-data; name=\"_CANARY_NAME_\\\"\""
+      - "FORM-DATA; name=\"_CANARY_NAME_\""
+      - "form-data; name*=UTF-8''_CANARY_NAME_"
+
+  "<decoy-part>":
+    rfc: "7578"
+    section: "4.2"
+    note: "A second part, so reordering and shadowing are observable."
+    alternatives:
+      - "Content-Disposition: form-data; name=\"decoy\"\r\n\r\ndecoy_value"

@@ -1,0 +1,5 @@
+source 'https://rubygems.org'
+gem 'actionpack', '~> 8.0'
+gem 'rackup', '~> 2.2'
+gem 'webrick', '~> 1.9'
+gem 'json', '~> 2.9'

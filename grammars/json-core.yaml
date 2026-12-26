@@ -1,0 +1,108 @@
+# application/json bodies.
+#
+# Included because the oracle's criterion -- "the first field and its value" --
+# has a meaning in JSON that RFC 8259 explicitly leaves to the implementation.
+# §4 says names SHOULD be unique and that behaviour on duplicates is undefined:
+# some parsers keep the first, some the last, some error. The fuzzer can
+# therefore produce a body where "the first field" is a well-defined question
+# with two defensible answers, which is the cleanest possible differential.
+
+name: json-core
+start: "<start>"
+
+provenance:
+  author: hand-written
+  basis: "RFC 8259 §4 (objects), §6 (numbers), §8 (string and encoding)"
+
+mutation:
+  min: 1
+  max: 2
+  char_pool: framing
+  symbols:
+    "<obj>": tree
+    "<name>": string
+    "<value>": string
+    "<ws>": string
+
+rules:
+  "<start>":
+    alternatives: ["<request>"]
+
+  "<request>":
+    alternatives: ["<request-line><headers>\r\n<obj>"]
+
+  "<request-line>":
+    alternatives: ["POST _URI_ HTTP/1.1\r\n"]
+
+  "<headers>":
+    alternatives:
+      - "Host: _HOST_\r\nX-Chimera-Id: _REQUEST_ID_\r\nContent-Type: <content-type>\r\nContent-Length: _CONTENT_LENGTH_\r\nConnection: close\r\n"
+
+  "<content-type>":
+    rfc: "8259"
+    section: "11"
+    alternatives:
+      - "(application/json, opt(prob=0.6))"
+      - "application/json; charset=utf-8"
+      - "application/json; charset=utf-16"
+      - "APPLICATION/JSON"
+      - "application/vnd.api+json"
+      - "text/json"
+
+  "<obj>":
+    rfc: "8259"
+    section: "4"
+    alternatives:
+      - "({<ws>\"<name>\"<ws>:<ws><value>}, opt(prob=0.4))"
+      - "{\"<name>\":<value>,\"decoy\":1}"
+      - "{\"<name>\":<value>,\"<name>\":\"shadow\"}"
+      - "{\"decoy\":1,\"<name>\":<value>}"
+      - "{\"<name>\":<value>,}"
+      - "[{\"<name>\":<value>}]"
+      - "{\"<name>\":<value>}<trailing>"
+
+  "<name>":
+    rfc: "8259"
+    section: "7"
+    note: >-
+      The canary key, escaped in ways a conforming decoder must accept. A parser
+      that compares the raw bytes rather than the decoded string will not match
+      '\\u0063himera_f1' against 'chimera_f1'.
+    alternatives:
+      - "(_CANARY_NAME_, opt(prob=0.5))"
+      - "\\u0063himera_f1"
+      - "_CANARY_NAME_\\u0000"
+      - "_CANARY_NAME_ "
+      - "_CANARY_NAME_\\/"
+
+  "<value>":
+    rfc: "8259"
+    section: "6"
+    note: "Number and literal forms RFC 8259 permits, forbids, or leaves to the parser."
+    alternatives:
+      - "(\"_CANARY_VALUE_\", opt(prob=0.5))"
+      - "\"_CANARY_VALUE_\\u0000\""
+      - "\"_CANARY_VALUE_\\ud800\""
+      - "'_CANARY_VALUE_'"
+      - "1e1000"
+      - "00.1"
+      - "+1"
+      - ".5"
+      - "NaN"
+      - "undefined"
+
+  "<ws>":
+    rfc: "8259"
+    section: "2"
+    note: "Only space, tab, LF and CR are whitespace. Others must be rejected."
+    alternatives:
+      - "(, opt(prob=0.7))"
+      - " "
+      - "\t"
+      - "\r\n"
+      - "\x0c"
+      - "\xc2\xa0"
+
+  "<trailing>":
+    note: "Content after a complete value. Strict parsers reject; streaming ones often stop."
+    alternatives: ["", "\r\n", "{}", "null", "\x00"]

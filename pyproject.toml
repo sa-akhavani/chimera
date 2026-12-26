@@ -1,0 +1,48 @@
+[project]
+name = "chimera"
+version = "0.1.0"
+description = "Grammar-based differential fuzzer for HTTP body-parser discrepancies across web frameworks"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=1.0.0",
+    "pydantic>=2.9",
+    "pyyaml>=6.0",
+    "rich>=13.0",
+    "typer>=0.12",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "ruff>=0.6"]
+
+[project.scripts]
+chimera = "chimera.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["chimera"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# E501: long lines are allowed -- grammar alternatives and RFC quotes do not
+# wrap usefully.
+# UP042: `class X(str, Enum)` is deliberate. The values are written straight
+# into SQLite and JSON reports, and the mixin keeps a bare comparison against a
+# string literal working, which several call sites and the stored schema rely
+# on. StrEnum would be equivalent but is a gratuitous churn across the codebase.
+ignore = ["E501", "UP042"]
+
+[tool.ruff.lint.per-file-ignores]
+# B008: Typer's API *is* a function call in the parameter default
+# (`typer.Option(...)`). There is no other way to declare a CLI option.
+"chimera/cli.py" = ["B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"

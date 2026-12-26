@@ -1,0 +1,7 @@
+{
+  "name": "chimera-node-hapi",
+  "private": true,
+  "dependencies": {
+    "@hapi/hapi": "21.3.12"
+  }
+}

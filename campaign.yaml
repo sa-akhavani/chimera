@@ -1,0 +1,58 @@
+# Default campaign. Copy and edit per experiment; `chimera init` regenerates it.
+#
+# Everything that affects results lives here and is written into the run
+# database, so a finding is reproducible from the database alone.
+
+name: chimera-run
+packs:
+  - grammars/multipart-core.yaml
+targets_file: targets/targets.yaml
+
+# Narrow the fleet while iterating:
+only_targets: []
+skip_targets: []
+
+seed_start: 0
+iterations: 10000
+
+# Share of iterations that descend from an existing input rather than deriving
+# a fresh one. Fresh derivations keep structural diversity; descent reaches
+# deeper, stranger inputs.
+mutate_probability: 0.8
+max_generation: 12
+
+# 0 samples open nodes uniformly, 1 always takes the deepest. The middle keeps
+# both structural breadth and mutation depth.
+depth_bias: 0.5
+
+# The plan's rule: a mutation that yields a finding is never mutated on top of.
+# Set both false for the ablation arm (`chimera fuzz --no-prune`).
+prune_on_finding: true
+dedup_shapes: true
+
+# The oracle looks for exactly this field, first.
+canary_name: chimera_f1
+canary_value: chimera_v1
+
+host_header: localhost
+uri: /chimera
+
+# honest | frozen | absent -- see docs/grammar-format.md
+length_policy: honest
+
+# lone_reject is noisy on a 20-target fleet, so it is left out by default.
+reportable:
+  - split_accept
+  - content_disagreement
+  - lone_accept
+  - liveness
+
+store_raw_for_findings: true
+
+connect_timeout: 3.0
+read_timeout: 5.0
+# Pause between writing and reading. Non-zero forces the request to arrive as a
+# complete unit; zero lets the kernel coalesce naturally.
+settle_ms: 0
+
+run_dir: runs

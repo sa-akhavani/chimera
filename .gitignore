@@ -1,0 +1,27 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Campaign artifacts
+runs/
+*.sqlite
+*.sqlite-journal
+rfcs/cache/*.txt
+grammars/generated/*.yaml
+!grammars/generated/.gitkeep
+
+# Target build junk
+targets/**/node_modules/
+targets/**/target/
+targets/**/vendor/
+targets/**/bin/
+targets/**/obj/
+targets/**/.gradle/
+targets/**/build/
