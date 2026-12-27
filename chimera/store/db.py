@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS findings (
     first_input   TEXT NOT NULL,
     witnesses     INTEGER NOT NULL DEFAULT 0,
     clusters_json TEXT,
+    parser_split  TEXT,
     notes         TEXT,
     found_at      TEXT NOT NULL,
     triage        TEXT NOT NULL DEFAULT 'new'
@@ -81,6 +82,25 @@ CREATE TABLE IF NOT EXISTS brain_rounds (
     created_at    TEXT NOT NULL
 );
 """
+
+
+# Columns added after the first release, as (table, column, type). SQLite's
+# CREATE TABLE IF NOT EXISTS does nothing to a table that already exists, so a
+# database from an earlier run keeps its old shape and the first INSERT naming a
+# new column fails -- mid-campaign, after the fleet has been brought up.
+_ADDED_COLUMNS = [
+    ("findings", "parser_split", "TEXT"),
+    ("findings", "stability", "TEXT"),
+    ("inputs", "mutation_count", "INTEGER"),
+    ("inputs", "minimized_request", "BLOB"),
+]
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, column, coltype in _ADDED_COLUMNS:
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {coltype}")
 
 
 def _now() -> str:
@@ -101,6 +121,7 @@ class Store:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.executescript(SCHEMA)
+        _migrate(conn)
         return cls(path=path, conn=conn)
 
     def close(self) -> None:
@@ -121,6 +142,28 @@ class Store:
             " (id, name, started_at, pack_name, pack_digest, pack_yaml, config_json)"
             " VALUES (1, ?, ?, ?, ?, ?, ?)",
             (name, _now(), pack_name, pack_digest, pack_yaml, json.dumps(config, sort_keys=True)),
+        )
+
+    def campaign_config(self) -> dict:
+        """The config this run was created with, as stored at campaign start.
+
+        Everything that affects results is written in, so a later command can
+        recover the campaign's own settings rather than assuming defaults. The
+        canary in particular: `replay`, `methods` and `minimize` all have to
+        score against the SAME field the campaign planted, or they silently
+        report every target as having lost it.
+        """
+        row = self.conn.execute("SELECT config_json FROM campaign WHERE id = 1").fetchone()
+        if row is None or not row["config_json"]:
+            return {}
+        return json.loads(row["config_json"])
+
+    def canary(self) -> tuple[str, str]:
+        """(name, value) the campaign planted. Falls back to the defaults."""
+        config = self.campaign_config()
+        return (
+            str(config.get("canary_name") or "chimera_f1"),
+            str(config.get("canary_value") or "chimera_v1"),
         )
 
     # ---- inputs -----------------------------------------------------------
@@ -203,20 +246,27 @@ class Store:
         witnesses: int,
         clusters: dict | None = None,
         notes: list[str] | None = None,
+        parser_split: str | None = None,
+        stability: str | None = None,
     ) -> None:
         self.conn.execute(
             "INSERT INTO findings"
-            " (signature, finding_class, first_input, witnesses, clusters_json, notes, found_at)"
-            " VALUES (?,?,?,?,?,?,?)"
-            " ON CONFLICT(signature) DO UPDATE SET witnesses = excluded.witnesses",
+            " (signature, finding_class, first_input, witnesses, clusters_json,"
+            "  parser_split, notes, found_at, stability)"
+            " VALUES (?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(signature) DO UPDATE SET"
+            "   witnesses = excluded.witnesses,"
+            "   stability = COALESCE(excluded.stability, findings.stability)",
             (
                 signature,
                 finding_class,
                 first_input,
                 witnesses,
                 json.dumps(clusters or {}, sort_keys=True),
+                parser_split,
                 "\n".join(notes or []),
                 _now(),
+                stability,
             ),
         )
 

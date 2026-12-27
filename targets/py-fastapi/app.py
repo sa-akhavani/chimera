@@ -9,7 +9,16 @@ import sys
 
 sys.path.insert(0, "/lib")
 
-from chimera_report import dumps, field, report  # noqa: E402
+from chimera_report import (  # noqa: E402
+    JSON_PARSER,
+    XML_PARSER,
+    body_kind,
+    dumps,
+    field,
+    fields_from_json,
+    fields_from_xml,
+    report,
+)
 from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.responses import Response  # noqa: E402
 
@@ -30,21 +39,38 @@ async def echo(request: Request, path: str = ""):
     fields = []
     error = None
     body_len = 0
+    kind = body_kind(request.headers.get("content-type"))
+    parser = "python-multipart"
+
     try:
-        body_len = len(await request.body())
-        form = await request.form()
-        for name, value in form.multi_items():
-            if hasattr(value, "filename"):
-                fields.append(
-                    field(name, await value.read(), "file", filename=value.filename)
-                )
-            else:
-                fields.append(field(name, value, "text"))
+        raw = await request.body()
+        body_len = len(raw)
+
+        if kind in ("multipart", "urlencoded", "other"):
+            form = await request.form()
+            for name, value in form.multi_items():
+                if hasattr(value, "filename"):
+                    fields.append(
+                        field(name, await value.read(), "file", filename=value.filename)
+                    )
+                else:
+                    fields.append(field(name, value, "text"))
+        elif kind == "json":
+            # Starlette's own JSON path, which gates on content type and raises
+            # its own error type around the stdlib decoder.
+            parser = "starlette-json/" + JSON_PARSER
+            doc = await request.json()
+            if isinstance(doc, dict):
+                for name, value in doc.items():
+                    fields.append(field(name, value, "text"))
+        elif kind == "xml":
+            parser = XML_PARSER
+            fields, error = fields_from_xml(raw)
     except Exception as exc:
         error = exc
 
     doc = report(
-        TARGET, "python", "fastapi", "python-multipart",
+        TARGET, "python", "fastapi", parser,
         framework_version=FASTAPI_VERSION,
         request_id=request.headers.get("x-chimera-id", ""),
         method=request.method,

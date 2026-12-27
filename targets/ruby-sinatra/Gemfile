@@ -3,3 +3,5 @@ gem 'sinatra', '~> 4.1'
 gem 'rackup', '~> 2.2'
 gem 'webrick', '~> 1.9'
 gem 'json', '~> 2.9'
+# REXML stopped being a default gem in Ruby 3.3 and must be declared.
+gem 'rexml', '~> 3.4'

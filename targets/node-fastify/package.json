@@ -4,6 +4,7 @@
   "dependencies": {
     "fastify": "5.2.1",
     "@fastify/multipart": "9.0.3",
-    "@fastify/formbody": "8.0.2"
+    "@fastify/formbody": "8.0.2",
+    "fast-xml-parser": "4.5.1"
   }
 }

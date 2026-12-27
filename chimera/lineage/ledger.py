@@ -55,6 +55,14 @@ class LineageNode:
     generation: int
     shape_digest: str
     mutation_log: list[str] = field(default_factory=list)
+    mutation_count: int | None = None
+    """Mutations *requested* for this step, or None if the step derived its own
+    count from the key.
+
+    Distinct from ``len(mutation_log)`` on purpose. An operator that finds no
+    mutable node returns nothing, so the log can be shorter than the request --
+    and replaying the shorter number consumes the step RNG differently and
+    reconstructs a different input. Replay needs the request, not the result."""
     status: NodeStatus = NodeStatus.PENDING
     signature: str | None = None
     finding_class: str | None = None
@@ -101,15 +109,23 @@ class LineageLedger:
         shape_digest: str,
         parent_id: str | None = None,
         mutation_log: list[str] | None = None,
+        input_id: str | None = None,
+        mutation_count: int | None = None,
     ) -> LineageNode:
-        """Add a node. Pre-pruned if its ancestor is closed or its shape is old."""
+        """Add a node. Pre-pruned if its ancestor is closed or its shape is old.
+
+        ``input_id`` may be reserved in advance with ``next_id()``: the mutation
+        key is ``(parent_id, input_id)``, so the caller has to know the id
+        before it can mutate reproducibly.
+        """
         node = LineageNode(
-            input_id=self.next_id(),
+            input_id=input_id or self.next_id(),
             seed=seed,
             parent_id=parent_id,
             generation=(self.nodes[parent_id].generation + 1) if parent_id else 0,
             shape_digest=shape_digest,
             mutation_log=list(mutation_log or []),
+            mutation_count=mutation_count,
         )
 
         if parent_id is not None:
@@ -172,6 +188,28 @@ class LineageLedger:
         # node inherits the structure that caused the finding.
         self._prune_descendants(input_id)
         return cluster, is_new
+
+    @staticmethod
+    def mutation_key(parent_id: str | None, input_id: str) -> str:
+        """The key that makes one mutation step reproducible.
+
+        Both halves are stored on the node, so the key is recoverable from the
+        run database alone -- which is what lets ``_rebuild`` replay a lineage
+        months later from nothing but the record.
+        """
+        return f"{parent_id or 'root'}|{input_id}"
+
+    def chain_to_root(self, input_id: str) -> list[LineageNode]:
+        """The ancestry of a node, root first. Replay order."""
+        chain: list[LineageNode] = []
+        current: str | None = input_id
+        while current is not None:
+            node = self.nodes.get(current)
+            if node is None:
+                break
+            chain.append(node)
+            current = node.parent_id
+        return list(reversed(chain))
 
     def _prune_descendants(self, input_id: str) -> None:
         stack = list(self.nodes[input_id].children)

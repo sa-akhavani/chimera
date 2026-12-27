@@ -3,17 +3,19 @@
 // and formidable, which is why hapi earns a slot on a 20-target fleet.
 
 const Hapi = require('@hapi/hapi');
-const { field, report, dumps, version } = require('/lib/report.js');
+const { field, report, dumps, version, fieldsFromJson, fieldsFromXml,
+        bodyKind, JSON_PARSER, XML_PARSER } = require('/lib/report.js');
+const { XMLParser } = require('fast-xml-parser');
 
 const PORT = Number(process.env.PORT || 8080);
 const TARGET = 'node-hapi';
 
-function buildReport(request, fields, parseError, bodyLen) {
+function buildReport(request, fields, parseError, bodyLen, parser) {
   return report({
     target: TARGET,
     framework: 'hapi',
     framework_version: version('@hapi/hapi'),
-    parser: 'pez',
+    parser: parser || 'pez',
     request_id: request.headers['x-chimera-id'] || '',
     method: (request.method || '').toUpperCase(),
     path: request.path || '',
@@ -43,6 +45,27 @@ async function main() {
     },
   });
 
+  // subtext (hapi's payload layer) does not parse application/xml: with
+  // failAction 'ignore' it yields a null payload, so the handler never sees the
+  // bytes at all. Capture them here, before payload processing, for XML only --
+  // leaving multipart, urlencoded and JSON to go through subtext as they
+  // should, since that is the behaviour under test.
+  server.ext('onRequest', (request, h) => {
+    if (bodyKind(request.headers['content-type']) !== 'xml') return h.continue;
+    return new Promise((resolve) => {
+      const chunks = [];
+      request.raw.req.on('data', (c) => chunks.push(c));
+      request.raw.req.on('end', () => {
+        request.app.rawXml = Buffer.concat(chunks);
+        resolve(h.continue);
+      });
+      request.raw.req.on('error', () => {
+        request.app.rawXml = Buffer.alloc(0);
+        resolve(h.continue);
+      });
+    });
+  });
+
   server.route({
     method: '*',
     path: '/{p*}',
@@ -51,12 +74,38 @@ async function main() {
       const fields = [];
       let parseError = null;
       let bodyLen = 0;
+      const kind = bodyKind(request.headers['content-type']);
+      let parser = 'pez';
 
-      const payload = request.payload;
+      const payload = kind === 'xml'
+        ? (request.app.rawXml || Buffer.alloc(0))
+        : request.payload;
+
       if (payload instanceof Error) {
         parseError = payload;
+      } else if (Buffer.isBuffer(payload) && (kind === 'xml' || kind === 'json')) {
+        // hapi hands back a raw Buffer for a type subtext does not parse.
+        bodyLen = payload.length;
+        if (kind === 'xml') {
+          parser = XML_PARSER;
+          const [xmlFields, xmlErr] = fieldsFromXml(payload, XMLParser);
+          fields.push(...xmlFields);
+          if (xmlErr) parseError = xmlErr;
+        } else {
+          parser = JSON_PARSER;
+          const [jsonFields, jsonErr] = fieldsFromJson(payload);
+          fields.push(...jsonFields);
+          if (jsonErr) parseError = jsonErr;
+        }
       } else if (Buffer.isBuffer(payload)) {
         bodyLen = payload.length;
+      } else if (payload && typeof payload === 'object' && kind === 'json') {
+        // subtext parsed the JSON itself.
+        parser = 'subtext-json/' + JSON_PARSER;
+        for (const [name, value] of Object.entries(payload)) {
+          fields.push(field(name, typeof value === 'object' && value !== null
+            ? JSON.stringify(value) : value, 'text'));
+        }
       } else if (payload && typeof payload === 'object') {
         for (const [name, value] of Object.entries(payload)) {
           if (Buffer.isBuffer(value)) {
@@ -71,7 +120,7 @@ async function main() {
       }
 
       return h
-        .response(dumps(buildReport(request, fields, parseError, bodyLen)))
+        .response(dumps(buildReport(request, fields, parseError, bodyLen, parser)))
         .code(200)
         .type('application/json');
     },

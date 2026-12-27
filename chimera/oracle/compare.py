@@ -59,6 +59,8 @@ class Differential:
     verdicts: dict[str, TargetVerdict]
     clusters: dict[str, list[str]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    parsers: dict[str, str] = field(default_factory=dict)
+    """target -> parser, for the independence correction below."""
 
     @property
     def is_finding(self) -> bool:
@@ -74,11 +76,43 @@ class Differential:
             if v.verdict in (Verdict.REJECT_APP, Verdict.REJECT_SERVER, Verdict.NO_RESPONSE)
         )
 
+    def _parsers_of(self, targets: list[str]) -> list[str]:
+        return sorted({self.parsers.get(t) or t for t in targets})
+
+    def accepting_parsers(self) -> list[str]:
+        return self._parsers_of(self.accepting())
+
+    def rejecting_parsers(self) -> list[str]:
+        return self._parsers_of(self.rejecting())
+
+    def independence(self) -> tuple[int, int]:
+        """(distinct parsers involved, distinct targets involved).
+
+        When these diverge sharply the finding is weaker than the target count
+        suggests -- the extra targets are the same parser counted twice."""
+        usable = [t for t, v in self.verdicts.items() if v.verdict.is_usable]
+        return len(self._parsers_of(usable)), len(usable)
+
+    def is_single_parser_split(self) -> bool:
+        """True when no parser appears on only one side of the split.
+
+        That is: every parser that accepts also rejects somewhere, which means
+        the disagreement is framework glue around a shared parser rather than a
+        parser difference. Worth knowing before writing it up."""
+        acc, rej = set(self.accepting_parsers()), set(self.rejecting_parsers())
+        return bool(acc) and bool(rej) and not (acc ^ rej)
+
     def summary(self) -> str:
         acc, rej = self.accepting(), self.rejecting()
+        acc_p, rej_p = self.accepting_parsers(), self.rejecting_parsers()
+        tail = ""
+        if self.parsers:
+            tail = f" | parsers {len(acc_p)}v{len(rej_p)}"
+            if self.is_single_parser_split():
+                tail += " (SAME parser both sides -- framework glue)"
         return (
             f"{self.finding_class.value} [{self.signature}] "
-            f"accept={len(acc)} reject={len(rej)} :: "
+            f"accept={len(acc)} reject={len(rej)}{tail} :: "
             f"{', '.join(acc[:4])}{' ...' if len(acc) > 4 else ''} | "
             f"{', '.join(rej[:4])}{' ...' if len(rej) > 4 else ''}"
         )
@@ -87,8 +121,15 @@ class Differential:
 def analyse(
     verdicts: dict[str, TargetVerdict],
     reportable: tuple[FindingClass, ...] = DEFAULT_REPORTABLE,
+    parsers: dict[str, str] | None = None,
 ) -> Differential:
-    """Classify one verdict vector."""
+    """Classify one verdict vector.
+
+    ``parsers`` maps target -> parser name. Supplying it does not change the
+    classification -- a disagreement is a disagreement -- but it annotates the
+    result with how many *independent* parsers are really involved.
+    """
+    parsers = parsers or {}
     usable = {t: v for t, v in verdicts.items() if v.verdict.is_usable}
     notes: list[str] = []
 
@@ -102,6 +143,7 @@ def analyse(
             _signature(FindingClass.NONE, usable),
             verdicts,
             notes=notes + ["fewer than two usable targets"],
+            parsers=parsers,
         )
 
     clusters: dict[str, list[str]] = defaultdict(list)
@@ -144,7 +186,22 @@ def analyse(
     if cls not in reportable:
         cls = FindingClass.NONE
 
-    return Differential(cls, _signature(cls, usable), verdicts, clusters, notes)
+    diff = Differential(
+        cls, _signature(cls, usable), verdicts, clusters, notes, parsers
+    )
+    if cls is not FindingClass.NONE and parsers:
+        n_parsers, n_targets = diff.independence()
+        if n_parsers < n_targets:
+            notes.append(
+                f"independence: {n_targets} targets but only {n_parsers} "
+                f"distinct parsers -- read the parser split, not the target count"
+            )
+        if diff.is_single_parser_split():
+            notes.append(
+                "every parser appears on both sides: this is framework glue "
+                "around a shared parser, not a parser difference"
+            )
+    return diff
 
 
 def _signature(cls: FindingClass, verdicts: dict[str, TargetVerdict]) -> str:

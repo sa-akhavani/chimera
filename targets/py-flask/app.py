@@ -8,7 +8,16 @@ import sys
 
 sys.path.insert(0, "/lib")
 
-from chimera_report import dumps, field, report  # noqa: E402
+from chimera_report import (  # noqa: E402
+    JSON_PARSER,
+    XML_PARSER,
+    body_kind,
+    dumps,
+    field,
+    fields_from_json,
+    fields_from_xml,
+    report,
+)
 from flask import Flask, Response, request  # noqa: E402
 
 try:
@@ -30,20 +39,39 @@ def echo(path):
     fields = []
     error = None
     body_len = 0
+    kind = body_kind(request.headers.get("Content-Type"))
+    parser = "werkzeug.formparser"
+
     try:
-        body_len = len(request.get_data(cache=True))
-        # MultiDict preserves insertion order, so items() is the parser's order.
-        for name, value in request.form.items(multi=True):
-            fields.append(field(name, value, "text"))
-        for name, storage in request.files.items(multi=True):
-            fields.append(
-                field(name, storage.read(), "file", filename=storage.filename)
-            )
+        raw = request.get_data(cache=True)
+        body_len = len(raw)
+
+        if kind in ("multipart", "urlencoded", "other"):
+            # MultiDict preserves insertion order, so items() is the parser's order.
+            for name, value in request.form.items(multi=True):
+                fields.append(field(name, value, "text"))
+            for name, storage in request.files.items(multi=True):
+                fields.append(
+                    field(name, storage.read(), "file", filename=storage.filename)
+                )
+        elif kind == "json":
+            # Flask's own JSON path: it gates on Content-Type and wraps the
+            # stdlib decoder with its own error type, which is the part that
+            # differs between frameworks.
+            parser = "flask-get_json/" + JSON_PARSER
+            doc = request.get_json(force=False, silent=False)
+            if isinstance(doc, dict):
+                for name, value in doc.items():
+                    fields.append(field(name, value, "text"))
+        elif kind == "xml":
+            parser = XML_PARSER
+            fields, xml_error = fields_from_xml(raw)
+            error = xml_error
     except Exception as exc:  # the parser refused the body
         error = exc
 
     doc = report(
-        TARGET, "python", "flask", "werkzeug.formparser",
+        TARGET, "python", "flask", parser,
         framework_version=FLASK_VERSION,
         request_id=request.headers.get("X-Chimera-Id", ""),
         method=request.method,

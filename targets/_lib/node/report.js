@@ -65,3 +65,102 @@ function version(pkg) {
 }
 
 module.exports = { field, report, dumps, asText, version };
+
+// ---------------------------------------------------------------------------
+// JSON and XML body extraction.
+//
+// The XML parser is passed in rather than required here: this file is copied to
+// /lib while dependencies install under /app/node_modules, and Node resolves
+// `require` from the requiring file's directory upward, so a require here would
+// not find it. Passing it in also keeps the choice of parser visible in each
+// target rather than buried in a shared helper.
+// ---------------------------------------------------------------------------
+
+const JSON_PARSER = 'node-JSON.parse';
+const XML_PARSER = 'fast-xml-parser';
+
+function fieldsFromJson(raw) {
+  // JSON.parse builds a plain object. String keys keep insertion order in V8,
+  // so member order survives -- but a duplicate name does not: the later wins.
+  // RFC 8259 §4 leaves that undefined, so it is a result, not an artefact.
+  try {
+    const doc = JSON.parse(raw.toString('utf8'));
+    const obj = Array.isArray(doc) ? doc[0] : doc;
+    if (!obj || typeof obj !== 'object') return [[], null];
+    const out = [];
+    for (const [name, value] of Object.entries(obj)) {
+      out.push(field(name, typeof value === 'object' && value !== null
+        ? JSON.stringify(value)
+        : String(value), 'text'));
+    }
+    return [out, null];
+  } catch (err) {
+    return [[], err];
+  }
+}
+
+function fieldsFromXml(raw, XMLParser) {
+  // Child elements of the document element, in document order: tag is the name,
+  // text content the value. Attributes are reported as `tag@attr`, because a
+  // parser that folds an attribute into element content is exactly the kind of
+  // divergence worth catching.
+  try {
+    const parser = new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: '@',
+      preserveOrder: true,
+      trimValues: false,
+      parseTagValue: false,
+      parseAttributeValue: false,
+    });
+    const tree = parser.parse(raw.toString('utf8'));
+    if (!Array.isArray(tree) || tree.length === 0) return [[], null];
+
+    // preserveOrder gives [{tag: [...children], ':@': {attrs}}]. The XML
+    // declaration and any DOCTYPE/PI arrive as sibling entries keyed '?xml',
+    // '!DOCTYPE' and so on, so the document element is the first entry whose
+    // key is a real element name.
+    const isElementKey = (k) =>
+      k !== ':@' && k !== '#text' && !k.startsWith('?') && !k.startsWith('!');
+
+    const rootEntry = tree.find((e) => Object.keys(e).some(isElementKey));
+    if (!rootEntry) return [[], null];
+    const rootTag = Object.keys(rootEntry).find(isElementKey);
+    const children = rootEntry[rootTag];
+    if (!Array.isArray(children)) return [[], null];
+
+    const out = [];
+    for (const child of children) {
+      const tag = Object.keys(child).find(isElementKey);
+      if (!tag) continue;
+      const kids = child[tag];
+      let text = '';
+      if (Array.isArray(kids)) {
+        for (const k of kids) if (k['#text'] !== undefined) text += String(k['#text']);
+      }
+      out.push(field(tag, text, 'text'));
+      const attrs = child[':@'] || {};
+      for (const [attr, value] of Object.entries(attrs)) {
+        out.push(field(`${tag}@${attr.replace(/^@/, '')}`, String(value), 'text'));
+      }
+    }
+    return [out, null];
+  } catch (err) {
+    return [[], err];
+  }
+}
+
+function bodyKind(contentType) {
+  const ct = String(contentType || '').toLowerCase();
+  if (ct.includes('multipart/')) return 'multipart';
+  if (ct.includes('urlencoded')) return 'urlencoded';
+  if (ct.includes('json')) return 'json';
+  if (ct.includes('xml')) return 'xml';
+  return 'other';
+}
+
+module.exports.fieldsFromJson = fieldsFromJson;
+module.exports.fieldsFromXml = fieldsFromXml;
+module.exports.bodyKind = bodyKind;
+module.exports.JSON_PARSER = JSON_PARSER;
+module.exports.XML_PARSER = XML_PARSER;

@@ -7,6 +7,10 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"io"
 	"net/url"
 	"os"
 	"runtime"
@@ -73,9 +77,11 @@ func handler(c *fiber.Ctx) error {
 
 	ctype := string(c.Request().Header.ContentType())
 	body := c.Body()
+	kind := bodyKind(ctype)
+	parser := "fasthttp"
 
-	switch {
-	case strings.Contains(strings.ToLower(ctype), "multipart/"):
+	switch kind {
+	case "multipart":
 		// Caveat, recorded here because it affects how a finding must be read:
 		// fasthttp exposes parts as maps, and Go randomises map iteration, so
 		// true emission order is not recoverable from this API. Keys are sorted
@@ -106,7 +112,25 @@ func handler(c *fiber.Ctx) error {
 			}
 		}
 
-	case strings.Contains(strings.ToLower(ctype), "urlencoded"):
+	case "json":
+		// encoding/json via a token stream, so member order survives.
+		parser = "go-encoding/json"
+		jsonFields, err := fieldsFromJSON(body)
+		fields = append(fields, jsonFields...)
+		if err != nil {
+			parseErr = err
+		}
+
+	case "xml":
+		parser = "go-encoding/xml"
+		xmlFields, err := fieldsFromXML(body)
+		fields = append(fields, xmlFields...)
+		if err != nil {
+			parseErr = err
+		}
+
+	case "urlencoded", "other":
+		parser = "go-net/url"
 		for _, pair := range strings.Split(string(body), "&") {
 			if pair == "" {
 				continue
@@ -130,7 +154,7 @@ func handler(c *fiber.Ctx) error {
 
 	rep := Report{
 		Target: target, Lang: "go", Framework: "fiber",
-		FrameworkVersion: runtime.Version(), Parser: "fasthttp",
+		FrameworkVersion: runtime.Version(), Parser: parser,
 		RequestID: c.Get("X-Chimera-Id"),
 		Method:    c.Method(), Path: c.Path(),
 		ContentType: strPtr(ctype), BodyLen: len(body),
@@ -151,6 +175,123 @@ func sortedKeys[V any](m map[string]V) []string {
 		}
 	}
 	return keys
+}
+
+// fieldsFromJSON reads the top-level object's members IN ORDER.
+//
+// json.Unmarshal into a map would lose that: Go randomises map iteration, and
+// the oracle's success criterion is about the FIRST field. json.Decoder's token
+// stream preserves the order the bytes carry.
+func fieldsFromJSON(raw []byte) ([]Field, error) {
+	out := []Field{}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+
+	tok, err := dec.Token()
+	if err != nil {
+		return out, err
+	}
+	// A top-level array: step into its first object, matching the other targets.
+	if delim, ok := tok.(json.Delim); ok && delim == '[' {
+		tok, err = dec.Token()
+		if err != nil {
+			return out, err
+		}
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return out, nil
+	}
+
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return out, err
+		}
+		key, _ := keyTok.(string)
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return out, err
+		}
+		text := string(value)
+		if len(text) >= 2 && text[0] == '"' {
+			var unquoted string
+			if json.Unmarshal(value, &unquoted) == nil {
+				text = unquoted
+			}
+		}
+		out = append(out, mkField(key, text, "text", nil))
+	}
+	return out, nil
+}
+
+// fieldsFromXML reads the document element's children in order: tag is the
+// name, character data the value. Attributes are reported as tag@attr, because
+// a parser that folds an attribute into element content is worth catching.
+//
+// encoding/xml is Go's only XML parser and is what any Go service would use.
+// It rejects a non-UTF-8 encoding declaration unless a CharsetReader is set;
+// none is set here deliberately -- that refusal is the behaviour under test.
+func fieldsFromXML(raw []byte) ([]Field, error) {
+	out := []Field{}
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+
+	depth := 0
+	var current string
+	var text strings.Builder
+	var pending []Field
+
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return out, err
+		}
+		switch element := tok.(type) {
+		case xml.StartElement:
+			depth++
+			if depth == 2 {
+				current = element.Name.Local
+				text.Reset()
+				pending = nil
+				for _, attr := range element.Attr {
+					pending = append(pending, mkField(
+						current+"@"+attr.Name.Local, attr.Value, "text", nil))
+				}
+			}
+		case xml.CharData:
+			if depth == 2 {
+				text.Write(element)
+			}
+		case xml.EndElement:
+			if depth == 2 && current != "" {
+				out = append(out, mkField(current, text.String(), "text", nil))
+				out = append(out, pending...)
+				current = ""
+			}
+			depth--
+		}
+	}
+	return out, nil
+}
+
+// bodyKind dispatches on Content-Type, substring-wise and case-insensitively,
+// matching what most frameworks actually do.
+func bodyKind(contentType string) string {
+	ct := strings.ToLower(contentType)
+	switch {
+	case strings.Contains(ct, "multipart/"):
+		return "multipart"
+	case strings.Contains(ct, "urlencoded"):
+		return "urlencoded"
+	case strings.Contains(ct, "json"):
+		return "json"
+	case strings.Contains(ct, "xml"):
+		return "xml"
+	}
+	return "other"
 }
 
 // listenAddr honours PORT so the fleet also runs under host networking, where

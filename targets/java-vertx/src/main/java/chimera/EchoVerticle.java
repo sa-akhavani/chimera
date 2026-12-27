@@ -58,10 +58,43 @@ public class EchoVerticle extends AbstractVerticle {
     List<String> fields = new ArrayList<>();
     String parseError = null;
     int bodyLen = 0;
+    String kind = bodyKind(ctx.request().getHeader("Content-Type"));
+    String parser = "netty-HttpPostRequestDecoder";
 
     try {
       Buffer body = ctx.body() == null ? null : ctx.body().buffer();
       bodyLen = body == null ? 0 : body.length();
+
+      if ("json".equals(kind)) {
+        // Vert.x bundles Jackson; JsonObject wraps a LinkedHashMap, so member
+        // order survives.
+        parser = "vertx-jackson";
+        try {
+          io.vertx.core.json.JsonObject json = body == null
+              ? new io.vertx.core.json.JsonObject()
+              : body.toJsonObject();
+          for (String name : json.fieldNames()) {
+            Object value = json.getValue(name);
+            fields.add(field(name, value == null ? "null" : value.toString(),
+                "text", null));
+          }
+        } catch (Exception e) {
+          parseError = truncate(e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+        respond(ctx, fields, parseError, bodyLen, parser);
+        return;
+      }
+
+      if ("xml".equals(kind)) {
+        parser = "jaxp-DocumentBuilder";
+        StringBuilder xmlError = new StringBuilder();
+        fields.addAll(fieldsFromXml(body == null ? new byte[0] : body.getBytes(), xmlError));
+        if (xmlError.length() > 0) {
+          parseError = xmlError.toString();
+        }
+        respond(ctx, fields, parseError, bodyLen, parser);
+        return;
+      }
 
       for (Map.Entry<String, String> entry : ctx.request().formAttributes()) {
         fields.add(field(entry.getKey(), entry.getValue(), "text", null));
@@ -81,7 +114,7 @@ public class EchoVerticle extends AbstractVerticle {
       parseError = truncate(e.getClass().getSimpleName() + ": " + e.getMessage());
     }
 
-    respond(ctx, fields, parseError, bodyLen);
+    respond(ctx, fields, parseError, bodyLen, parser);
   }
 
   private void failure(RoutingContext ctx) {
@@ -90,10 +123,13 @@ public class EchoVerticle extends AbstractVerticle {
         cause == null
             ? "vertx refused the request: HTTP " + ctx.statusCode()
             : cause.getClass().getSimpleName() + ": " + cause.getMessage();
-    respond(ctx, new ArrayList<>(), truncate(message), 0);
+    respond(ctx, new ArrayList<>(), truncate(message), 0,
+        "netty-HttpPostRequestDecoder");
   }
 
-  private void respond(RoutingContext ctx, List<String> fields, String parseError, int bodyLen) {
+  private void respond(
+      RoutingContext ctx, List<String> fields, String parseError, int bodyLen,
+      String parser) {
     String contentType = ctx.request().getHeader("Content-Type");
     String body =
         "{"
@@ -101,7 +137,7 @@ public class EchoVerticle extends AbstractVerticle {
             + "\"lang\":\"java\","
             + "\"framework\":\"vertx\","
             + "\"framework_version\":\"" + esc(io.vertx.core.impl.launcher.commands.VersionCommand.getVersion()) + "\","
-            + "\"parser\":\"netty-HttpPostRequestDecoder\","
+            + "\"parser\":\"" + esc(parser) + "\","
             + "\"request_id\":\"" + esc(ctx.request().getHeader("X-Chimera-Id")) + "\","
             + "\"method\":\"" + esc(String.valueOf(ctx.request().method())) + "\","
             + "\"path\":\"" + esc(ctx.request().path()) + "\","
@@ -117,6 +153,67 @@ public class EchoVerticle extends AbstractVerticle {
           .putHeader("content-type", "application/json")
           .end(body);
     }
+  }
+
+/**
+   * Children of the document element, in order: tag is the name, text content
+   * the value; attributes become tag@attr.
+   *
+   * JAXP's DocumentBuilder is the JDK's default XML parser. No secure-processing
+   * hardening is applied deliberately -- what the default does, including
+   * whether it resolves external entities, is the behaviour under test.
+   */
+  private static List<String> fieldsFromXml(byte[] raw, StringBuilder error) {
+    List<String> out = new ArrayList<>();
+    try {
+      javax.xml.parsers.DocumentBuilderFactory factory =
+          javax.xml.parsers.DocumentBuilderFactory.newInstance();
+      javax.xml.parsers.DocumentBuilder builder = factory.newDocumentBuilder();
+      builder.setErrorHandler(null);
+      org.w3c.dom.Document doc =
+          builder.parse(new java.io.ByteArrayInputStream(raw));
+      org.w3c.dom.Element root = doc.getDocumentElement();
+      if (root == null) {
+        return out;
+      }
+      org.w3c.dom.NodeList children = root.getChildNodes();
+      for (int i = 0; i < children.getLength(); i++) {
+        org.w3c.dom.Node node = children.item(i);
+        if (node.getNodeType() != org.w3c.dom.Node.ELEMENT_NODE) {
+          continue;
+        }
+        org.w3c.dom.Element child = (org.w3c.dom.Element) node;
+        out.add(field(child.getNodeName(), child.getTextContent(), "text", null));
+        org.w3c.dom.NamedNodeMap attrs = child.getAttributes();
+        for (int a = 0; a < attrs.getLength(); a++) {
+          org.w3c.dom.Node attr = attrs.item(a);
+          out.add(field(
+              child.getNodeName() + "@" + attr.getNodeName(),
+              attr.getNodeValue(), "text", null));
+        }
+      }
+    } catch (Exception e) {
+      error.append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());
+    }
+    return out;
+  }
+
+  /** Coarse Content-Type dispatch, substring-wise and case-insensitive. */
+  private static String bodyKind(String contentType) {
+    String ct = contentType == null ? "" : contentType.toLowerCase();
+    if (ct.contains("multipart/")) {
+      return "multipart";
+    }
+    if (ct.contains("urlencoded")) {
+      return "urlencoded";
+    }
+    if (ct.contains("json")) {
+      return "json";
+    }
+    if (ct.contains("xml")) {
+      return "xml";
+    }
+    return "other";
   }
 
   private static String truncate(String s) {

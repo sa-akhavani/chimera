@@ -66,11 +66,12 @@ rules:
     section: "7"
     note: >-
       The canary key, escaped in ways a conforming decoder must accept. A parser
-      that compares the raw bytes rather than the decoded string will not match
-      '\\u0063himera_f1' against 'chimera_f1'.
+      that compares raw bytes rather than decoded strings will not match the
+      \\u-escaped form against the plain one. _CANARY_NAME_JSONESC_ is derived
+      from the configured canary, so this holds for any canary_name.
     alternatives:
       - "(_CANARY_NAME_, opt(prob=0.5))"
-      - "\\u0063himera_f1"
+      - "_CANARY_NAME_JSONESC_"
       - "_CANARY_NAME_\\u0000"
       - "_CANARY_NAME_ "
       - "_CANARY_NAME_\\/"

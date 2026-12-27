@@ -2,7 +2,7 @@ Produce a Chimera grammar pack for: **{focus}**
 
 {existing_block}
 
-## Extracted ABNF
+{ambiguity_block}## Extracted ABNF
 
 Pulled mechanically from the corpus. Build on these rules; cite them by name.
 
@@ -25,3 +25,9 @@ Pulled mechanically from the corpus. Build on these rules; cite them by name.
 Prefer a small pack of sharp rules over a large pack of plausible ones. Thirty
 rules that each straddle a real ambiguity beat two hundred that enumerate valid
 syntax.
+
+Where recorded ambiguities are supplied above, cover those first and name them
+in each rule's note. They were derived from clauses quoted out of the corpus and
+checked against it, so they are the parts of the specification most likely to
+have been implemented two different ways -- which is a better starting point
+than re-deriving syntax the hand-written packs already cover.

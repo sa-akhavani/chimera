@@ -1,0 +1,247 @@
+# application/xml bodies.
+#
+# The richest target of the four, for a reason that is specific to XML: there
+# are TWO specifications for how the bytes are decoded, and they disagree.
+#
+#   RFC 3023 §3.1 -- the Content-Type charset parameter takes precedence over
+#                    the XML declaration's own encoding.
+#   RFC 7303      -- obsoletes 3023 and resolves it differently.
+#
+# A parser written against 3023 and one written against 7303 therefore decode
+# the same bytes differently, with no error on either side. That is the cleanest
+# cross-specification conflict in the whole corpus, and <decl-encoding> crossed
+# with a charset parameter is how the fuzzer reaches it.
+#
+# The XML grammar itself is W3C XML 1.0, not an RFC; the RFCs govern media type
+# and charset handling, which is where the HTTP-side divergence lives.
+#
+# "The first field" in XML is the first child of the document element: its tag
+# is the name, its character data the value.
+#
+# NOTE ON ANGLE BRACKETS
+#
+# An XML tag and a grammar nonterminal are spelled identically, so literal
+# brackets are written _LT_ and _GT_. `_LT_form_GT_` is the tag <form>;
+# `<content>` is a reference to the rule of that name. Escaping rather than
+# relaxing the parser keeps the undefined-symbol check working, which matters
+# because a dangling nonterminal is a real grammar bug and the brain emits them.
+
+name: xml-core
+start: "<start>"
+
+provenance:
+  author: hand-written
+  basis: "RFC 7303, RFC 3023 §3/§7 (superseded), W3C XML 1.0, RFC 3629"
+
+mutation:
+  min: 1
+  max: 2
+  char_pool: framing
+  symbols:
+    "<decl>": string
+    "<decl-encoding>": string
+    "<open-tag>": string
+    "<close-tag>": string
+    "<doctype>": string
+    "<content>": tree
+    "<prolog>": tree
+
+rules:
+  "<start>":
+    alternatives: ["<request>"]
+
+  "<request>":
+    alternatives: ["<request-line><headers>\r\n<prolog><root>"]
+
+  "<request-line>":
+    alternatives: ["POST _URI_ HTTP/1.1\r\n"]
+
+  "<headers>":
+    alternatives:
+      - "Host: _HOST_\r\nX-Chimera-Id: _REQUEST_ID_\r\nContent-Type: <content-type>\r\nContent-Length: _CONTENT_LENGTH_\r\nConnection: close\r\n"
+
+  "<content-type>":
+    rfc: "7303"
+    section: "3"
+    note: >-
+      The charset parameter is the other half of the 3023-versus-7303 conflict.
+      Crossing a charset here with a different <decl-encoding> below is the
+      input that separates parsers following the two rules. The +xml suffix
+      types test RFC 6838 §4 dispatch.
+    alternatives:
+      - "(application/xml, opt(prob=0.4))"
+      - "application/xml; charset=utf-8"
+      - "application/xml; charset=UTF-16"
+      - "application/xml; charset=iso-8859-1"
+      - "application/xml; charset=us-ascii"
+      - "text/xml"
+      - "text/xml; charset=utf-8"
+      - "application/atom+xml"
+      - "application/soap+xml"
+      - "application/xhtml+xml"
+      - "APPLICATION/XML"
+
+  "<prolog>":
+    note: "Declaration, BOM and DOCTYPE, in the combinations parsers disagree on."
+    alternatives:
+      - "(<decl>, opt(prob=0.45))"
+      - ""
+      - "<bom><decl>"
+      - "<decl><doctype>"
+      - "<doctype>"
+      - "<decl><comment>"
+      - "<decl><pi>"
+      - " <decl>"
+      - "<decl>\n"
+
+  "<bom>":
+    rfc: "3629"
+    section: "6"
+    note: >-
+      A UTF-8 BOM. Some parsers strip it, some treat it as content before the
+      declaration and fail, some decode it as U+FEFF inside the first element.
+    alternatives: ["\xef\xbb\xbf", "\xff\xfe", "\xfe\xff"]
+
+  "<decl>":
+    note: "The XML declaration. Order, quoting and spacing are all constrained."
+    alternatives:
+      - "(_LT_?xml version=\"1.0\" encoding=\"<decl-encoding>\"?_GT_, opt(prob=0.4))"
+      - "_LT_?xml version=\"1.0\"?_GT_"
+      - "_LT_?xml version='1.0' encoding='<decl-encoding>'?_GT_"
+      - "_LT_?xml version=\"1.1\" encoding=\"<decl-encoding>\"?_GT_"
+      - "_LT_?xml encoding=\"<decl-encoding>\" version=\"1.0\"?_GT_"
+      - "_LT_?xml version=\"1.0\" encoding=\"<decl-encoding>\" standalone=\"yes\"?_GT_"
+      - "_LT_?XML version=\"1.0\"?_GT_"
+      - "_LT_?xml  version = \"1.0\"  ?_GT_"
+      - "_LT_?xml version=\"1.0\" encoding=\"<decl-encoding>\"_GT_"
+
+  "<decl-encoding>":
+    rfc: "3023"
+    section: "3.1"
+    note: >-
+      The encoding name in the declaration. When this contradicts the
+      Content-Type charset, RFC 3023 says the header wins and RFC 7303 does not
+      -- so a parser following each reads the same bytes as different text,
+      with no error anywhere.
+    alternatives:
+      - "(UTF-8, opt(prob=0.4))"
+      - "utf-8"
+      - "UTF-16"
+      - "ISO-8859-1"
+      - "US-ASCII"
+      - "WINDOWS-1252"
+      - "utf8"
+      - "UTF-7"
+      - "x-user-defined"
+      - ""
+
+  "<doctype>":
+    note: >-
+      An internal subset declaring an entity. Whether it is expanded at all is
+      the single largest behavioural split in XML parsing, and each parser's
+      default differs. The expansion here is bounded on purpose: this measures
+      whether entities resolve, not how large a body a parser will build.
+    alternatives:
+      - "_LT_!DOCTYPE form_GT_"
+      - "_LT_!DOCTYPE form [_LT_!ENTITY e \"_CANARY_VALUE_\"_GT_]_GT_"
+      - "_LT_!DOCTYPE form [_LT_!ENTITY e \"_CANARY_VALUE_XMLREF_\"_GT_]_GT_"
+      - "_LT_!DOCTYPE form [_LT_!ELEMENT form ANY_GT_]_GT_"
+      - "_LT_!doctype form_GT_"
+      - "_LT_!DOCTYPE form SYSTEM \"form.dtd\"_GT_"
+
+  "<comment>":
+    alternatives: ["<!-- c -->", "<!--  -->", "<!--- c --->"]
+
+  "<pi>":
+    alternatives: ["<?target data?>", "<?target?>"]
+
+  "<root>":
+    note: "The document element, wrapping the canary child."
+    alternatives:
+      - "(_LT_form_GT_<content>_LT_/form_GT_, opt(prob=0.5))"
+      - "_LT_form xmlns=\"urn:chimera\"_GT_<content>_LT_/form_GT_"
+      - "_LT_c:form xmlns:c=\"urn:chimera\"_GT_<content>_LT_/c:form_GT_"
+      - "_LT_form _GT_<content>_LT_/form _GT_"
+      - "_LT_form_GT_<content>_LT_/FORM_GT_"
+      - "_LT_form_GT_<content>"
+
+  "<content>":
+    note: >-
+      The canary element. The oracle expects name=_CANARY_NAME_ and
+      value=_CANARY_VALUE_, so each alternative is a different way of
+      expressing, or almost expressing, that one field.
+    alternatives:
+      - "(<open-tag>_CANARY_VALUE_<close-tag>, opt(prob=0.35))"
+      - "<open-tag><cdata><close-tag>"
+      - "<open-tag><charref><close-tag>"
+      - "<open-tag>_CANARY_VALUE_<close-tag><decoy>"
+      - "<decoy><open-tag>_CANARY_VALUE_<close-tag>"
+      - "<attr-form>"
+      - "<open-tag>_CANARY_VALUE_<close-tag><open-tag>shadow<close-tag>"
+      - "<open-tag><comment>_CANARY_VALUE_<close-tag>"
+      - "<self-closing>"
+
+  "<open-tag>":
+    note: "Opening tag of the canary element, with whitespace and attribute edges."
+    alternatives:
+      - "(_LT__CANARY_NAME__GT_, opt(prob=0.5))"
+      - "_LT__CANARY_NAME_ _GT_"
+      - "_LT_ _CANARY_NAME__GT_"
+      - "_LT__CANARY_NAME_\t_GT_"
+      - "_LT__CANARY_NAME_ a=\"1\"_GT_"
+      - "_LT__CANARY_NAME_ a=\"1\" a=\"2\"_GT_"
+      - "_LT__CANARY_NAME_ xml:space=\"preserve\"_GT_"
+
+  "<close-tag>":
+    note: "A mismatched or malformed close is a well-formedness error; who reports it differs."
+    alternatives:
+      - "(_LT_/_CANARY_NAME__GT_, opt(prob=0.6))"
+      - "_LT_/_CANARY_NAME_ _GT_"
+      - "_LT_/ _CANARY_NAME__GT_"
+      - "_LT_/_CANARY_NAME_GT_"
+      - "_LT_/CHIMERA_F1_GT_"
+      - ""
+
+  "<self-closing>":
+    note: "An empty element: the value is the empty string, or the field is absent."
+    alternatives:
+      - "_LT__CANARY_NAME_/_GT_"
+      - "_LT__CANARY_NAME_ /_GT_"
+      - "_LT__CANARY_NAME__GT__LT_/_CANARY_NAME__GT_"
+
+  "<attr-form>":
+    note: >-
+      The value carried as an attribute rather than character data. A parser
+      that folds attributes into content reports the canary; one that does not
+      reports an empty value. Both accept.
+    alternatives:
+      - "_LT__CANARY_NAME_ value=\"_CANARY_VALUE_\"/_GT_"
+      - "_LT__CANARY_NAME_ value=\"_CANARY_VALUE_\"_GT__LT_/_CANARY_NAME__GT_"
+
+  "<cdata>":
+    note: "CDATA content. Some parsers report it verbatim, some normalise it away."
+    alternatives:
+      - "_LT_![CDATA[_CANARY_VALUE_]]_GT_"
+      - "_LT_![CDATA[_CANARY_VALUE_]]]]_GT_"
+      - "_LT_![cdata[_CANARY_VALUE_]]_GT_"
+      - "_LT_![CDATA[_CANARY_VALUE_"
+
+  "<charref>":
+    rfc: "3629"
+    section: "3"
+    note: >-
+      Character references, including ones XML 1.0 forbids: &#0; is not a legal
+      character, and &#xD800; is a surrogate half. Whether a parser rejects,
+      drops or passes them through is the decoder divergence.
+    alternatives:
+      - "_CANARY_VALUE_XMLREF_"
+      - "_CANARY_VALUE_&#0;"
+      - "_CANARY_VALUE_&#xD800;"
+      - "_CANARY_VALUE_&#x110000;"
+      - "&e;"
+      - "_CANARY_VALUE_&undefined;"
+      - "_CANARY_VALUE_&amp;"
+      - "_CANARY_VALUE_&"
+
+  "<decoy>":
+    alternatives: ["<decoy>decoy_value</decoy>", "<decoy/>"]

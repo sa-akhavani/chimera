@@ -21,7 +21,37 @@ from enum import Enum
 PLACEHOLDER_RE = re.compile(rb"_[A-Z0-9_]+_")
 
 # Resolved before mutation: stable identity of the request.
-EARLY = ("_HOST_", "_URI_", "_REQUEST_ID_", "_CANARY_NAME_", "_CANARY_VALUE_", "_BOUNDARY_")
+#
+# _LT_ and _GT_ escape literal angle brackets. They exist because an XML tag
+# and a grammar nonterminal are spelled identically -- `<form>` is both -- so a
+# grammar that wrote XML directly would have every tag read as a reference to an
+# undefined rule. Escaping keeps the undefined-symbol check intact, which is
+# worth more than the readability: a dangling nonterminal is a real grammar bug
+# and the brain produces them. Resolved early, so mutation edits real brackets.
+EARLY = (
+    "_HOST_",
+    "_URI_",
+    "_REQUEST_ID_",
+    "_CANARY_NAME_",
+    "_CANARY_VALUE_",
+    # Escaped forms of the canary, derived from it rather than written out.
+    # A grammar that asks "does this parser decode the key before matching it?"
+    # needs the canary's first character escaped -- %63himera_f1 for urlencoded,
+    # \u0063himera_f1 for JSON, &#99;himera_v1 for XML. Writing those literally
+    # ties the pack to one canary: change canary_name and the alternative emits
+    # a field that encodes nothing in particular, silently turning a deliberate
+    # decoder test into noise. Deriving them keeps the test meaningful for any
+    # configured canary.
+    "_CANARY_NAME_PCT_",
+    "_CANARY_NAME_JSONESC_",
+    "_CANARY_NAME_XMLREF_",
+    "_CANARY_VALUE_PCT_",
+    "_CANARY_VALUE_JSONESC_",
+    "_CANARY_VALUE_XMLREF_",
+    "_BOUNDARY_",
+    "_LT_",
+    "_GT_",
+)
 # Resolved after mutation: derived from the final bytes.
 LATE = ("_CONTENT_LENGTH_", "_BODY_LENGTH_")
 
@@ -39,6 +69,40 @@ class LengthPolicy(str, Enum):
     """Render as empty, leaving the header valueless."""
 
 
+def _pct_first(text: str) -> bytes:
+    """First byte percent-encoded, the rest literal: 'chimera_f1' -> '%63himera_f1'.
+
+    A parser that percent-decodes the key before matching reports the canary; one
+    that does not reports the literal escape. Both accept, and they disagree.
+    """
+    if not text:
+        return b""
+    raw = text.encode("latin-1", errors="replace")
+    return f"%{raw[0]:02X}".encode() + raw[1:]
+
+
+def _json_first(text: str) -> bytes:
+    r"""First character as a \u escape: 'chimera_f1' -> '\u0063himera_f1'.
+
+    RFC 8259 requires a decoder to accept this as equivalent, so a parser that
+    compares raw bytes rather than decoded strings will not match it.
+    """
+    if not text:
+        return b""
+    return f"\\u{ord(text[0]):04x}".encode() + text[1:].encode(
+        "latin-1", errors="replace"
+    )
+
+
+def _xmlref_first(text: str) -> bytes:
+    """First character as a numeric character reference: 'c' -> '&#99;'."""
+    if not text:
+        return b""
+    return f"&#{ord(text[0])};".encode() + text[1:].encode(
+        "latin-1", errors="replace"
+    )
+
+
 @dataclass
 class PlaceholderContext:
     host: str = "localhost"
@@ -50,13 +114,31 @@ class PlaceholderContext:
     length_policy: LengthPolicy = LengthPolicy.HONEST
 
     def early_map(self) -> dict[bytes, bytes]:
+        # Order matters twice over.
+        #
+        # The derived escapes come before the plain canary tokens: substitution
+        # is a sequence of replaces, and `_CANARY_NAME_PCT_` contains
+        # `_CANARY_NAME_` as a prefix, so resolving the plain one first would
+        # leave a `<value>PCT_` tail behind.
+        #
+        # The canary tokens come before the bracket escapes, so
+        # `_LT__CANARY_NAME__GT_` becomes `<chimera_f1>` rather than leaving a
+        # half-substituted token.
         return {
+            b"_CANARY_NAME_PCT_": _pct_first(self.canary_name),
+            b"_CANARY_NAME_JSONESC_": _json_first(self.canary_name),
+            b"_CANARY_NAME_XMLREF_": _xmlref_first(self.canary_name),
+            b"_CANARY_VALUE_PCT_": _pct_first(self.canary_value),
+            b"_CANARY_VALUE_JSONESC_": _json_first(self.canary_value),
+            b"_CANARY_VALUE_XMLREF_": _xmlref_first(self.canary_value),
+            b"_CANARY_NAME_": self.canary_name.encode(),
+            b"_CANARY_VALUE_": self.canary_value.encode(),
             b"_HOST_": self.host.encode(),
             b"_URI_": self.uri.encode(),
             b"_REQUEST_ID_": self.request_id.encode(),
-            b"_CANARY_NAME_": self.canary_name.encode(),
-            b"_CANARY_VALUE_": self.canary_value.encode(),
             b"_BOUNDARY_": self.boundary.encode(),
+            b"_LT_": b"<",
+            b"_GT_": b">",
         }
 
 

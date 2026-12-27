@@ -28,11 +28,18 @@ RFC_URL = "https://www.rfc-editor.org/rfc/rfc{num}.txt"
 USER_AGENT = "chimera-rfc-fetch/0.1"
 
 
+# A synthesis prompt that assembles the whole catalogue would not fit in any
+# context window, and a near-miss would be billed before it failed. Refuse above
+# this, and say which topic filter to narrow with.
+DEFAULT_TOKEN_BUDGET = 180_000
+
+
 @dataclass
 class RfcDoc:
     number: str
     title: str
     topic: str
+    status: str
     text: str
     sections: list[str]
 
@@ -46,8 +53,21 @@ class RfcEntry:
     number: str
     title: str
     topic: str
+    status: str
     why: str
     sections: list[str]
+
+    @property
+    def is_superseded(self) -> bool:
+        """Obsoleted or historic.
+
+        Not a reason to exclude it -- a parser implements whatever was current
+        when it was written, and keeps that behaviour for compatibility long
+        after. RFC 2616 predicts deployed HTTP/1.1 behaviour better than RFC
+        9112 does. It is a reason to *label* the text, so the brain can treat a
+        current-versus-superseded disagreement as the prediction it is.
+        """
+        return self.status in ("obsoleted", "historic")
 
     def cache_path(self) -> pathlib.Path:
         return CACHE_DIR / f"rfc{self.number}.txt"
@@ -60,6 +80,7 @@ def load_index(path: pathlib.Path = INDEX_FILE) -> list[RfcEntry]:
             number=str(e["number"]),
             title=e["title"],
             topic=e.get("topic", "misc"),
+            status=e.get("status", "current"),
             why=e.get("why", ""),
             sections=[str(s) for s in (e.get("sections") or [])],
         )
@@ -85,8 +106,18 @@ def fetch(entry: RfcEntry, force: bool = False, timeout: float = 30.0) -> pathli
 
 
 def fetch_all(
-    entries: list[RfcEntry], force: bool = False, on_each=None
+    entries: list[RfcEntry],
+    force: bool = False,
+    on_each=None,
+    delay: float = 0.4,
 ) -> list[pathlib.Path]:
+    """Fetch the catalogue into the cache.
+
+    ``delay`` spaces out requests. rfc-editor.org is a volunteer-run archive and
+    this walks ~70 documents; a cached entry costs nothing and is not delayed.
+    """
+    import time
+
     paths = []
     for entry in entries:
         existed = entry.cache_path().exists()
@@ -94,6 +125,8 @@ def fetch_all(
         paths.append(path)
         if on_each:
             on_each(entry, path, "cached" if existed and not force else "fetched")
+        if delay and not (existed and not force):
+            time.sleep(delay)
     return paths
 
 
@@ -108,6 +141,7 @@ def load_doc(entry: RfcEntry) -> RfcDoc:
         number=entry.number,
         title=entry.title,
         topic=entry.topic,
+        status=entry.status,
         text=text,
         sections=entry.sections,
     )
@@ -129,12 +163,25 @@ def slice_sections(doc: RfcDoc, sections: list[str]) -> str:
     lines = doc.text.splitlines()
     starts: dict[str, int] = {}
     heading_lines: list[tuple[int, str]] = []
-    heading_re = re.compile(r"^(?P<num>\d+(?:\.\d+)*)\.?\s+(?P<title>\S.*)$")
+
+    # Numbered sections ("5.1.  Multipart Media Type") and lettered appendices,
+    # which RFCs write either as "Appendix A.  Title" at the top level or as
+    # "A.1.  Title" below it. The appendices matter more than their obscurity
+    # suggests: RFC 7230 Appendix A and RFC 7578 Appendix A are clause-by-clause
+    # lists of what changed from the specification they replaced, which is a
+    # ready-made map of where old and new implementations diverge.
+    heading_res = (
+        re.compile(r"^(?P<num>\d+(?:\.\d+)*)\.?\s+(?P<title>\S.*)$"),
+        re.compile(r"^Appendix\s+(?P<num>[A-Z](?:\.\d+)*)\.?\s+(?P<title>\S.*)$"),
+        re.compile(r"^(?P<num>[A-Z](?:\.\d+)+)\.?\s+(?P<title>\S.*)$"),
+    )
 
     for i, line in enumerate(lines):
-        match = heading_re.match(line)
-        if match:
-            heading_lines.append((i, match.group("num")))
+        for heading_re in heading_res:
+            match = heading_re.match(line)
+            if match:
+                heading_lines.append((i, match.group("num")))
+                break
 
     for wanted in sections:
         for i, num in heading_lines:
@@ -159,27 +206,85 @@ def slice_sections(doc: RfcDoc, sections: list[str]) -> str:
     return "\n\n".join(chunks)
 
 
+def select(
+    entries: list[RfcEntry],
+    topics: list[str] | None = None,
+    statuses: list[str] | None = None,
+) -> list[RfcEntry]:
+    """Filter the catalogue, preserving index order.
+
+    Order is preserved deliberately: the assembled block is a cached prompt
+    prefix, and any reordering invalidates the cache and silently multiplies
+    the cost of a synthesis session.
+    """
+    out = entries
+    if topics:
+        out = [e for e in out if e.topic in topics]
+    if statuses:
+        out = [e for e in out if e.status in statuses]
+    return out
+
+
 def build_corpus_block(
     entries: list[RfcEntry],
     topics: list[str] | None = None,
     use_sections: bool = True,
+    statuses: list[str] | None = None,
+    token_budget: int = DEFAULT_TOKEN_BUDGET,
 ) -> str:
     """Assemble the cached system block of RFC text.
 
-    Deterministic ordering: the entries are used in index order, never sorted
-    per call or keyed on a set, because any reordering invalidates the prompt
-    cache and silently triples the cost of a synthesis session.
+    Raises if the assembly exceeds ``token_budget``. The catalogue is larger
+    than any single prompt on purpose, so this is the normal way to discover
+    that a topic filter is needed -- better than a request that is billed and
+    then rejected for length.
     """
+    selected = select(entries, topics, statuses)
+    if not selected:
+        raise ValueError(
+            "corpus is empty -- check the topic filter and that `chimera brain "
+            "fetch` has run. Known topics: "
+            + ", ".join(sorted({e.topic for e in entries}))
+        )
+
     parts: list[str] = []
-    for entry in entries:
-        if topics and entry.topic not in topics:
-            continue
+    estimate = 0
+    for entry in selected:
         doc = load_doc(entry)
         body = slice_sections(doc, doc.sections) if use_sections else doc.text
+        estimate += len(body) // 4
         parts.append(
-            f"<rfc number=\"{entry.number}\" title=\"{entry.title}\" topic=\"{entry.topic}\">\n"
+            f'<rfc number="{entry.number}" title="{entry.title}" '
+            f'topic="{entry.topic}" status="{entry.status}">\n'
             f"{body}\n</rfc>"
         )
-    if not parts:
-        raise ValueError("corpus is empty -- check the topic filter and the RFC cache")
+
+    if estimate > token_budget:
+        topics_present = sorted({e.topic for e in selected})
+        raise ValueError(
+            f"corpus is ~{estimate:,} tokens, over the {token_budget:,} budget "
+            f"({len(selected)} RFCs). Narrow it: --topic "
+            + " --topic ".join(topics_present[:3])
+            + ", or pass statuses=['current'] to drop the superseded text "
+            "(at the cost of the current-versus-superseded comparison)."
+        )
+
     return "<rfc-corpus>\n" + "\n\n".join(parts) + "\n</rfc-corpus>"
+
+
+def check_sections(entries: list[RfcEntry]) -> list[str]:
+    """Report sections named in the index that cannot be located in the text.
+
+    A mis-numbered section does not fail loudly -- `slice_sections` emits a
+    placeholder and carries on -- so without this check the one clause that
+    mattered can be silently absent from every prompt.
+    """
+    problems: list[str] = []
+    for entry in entries:
+        if not entry.sections or not entry.cache_path().exists():
+            continue
+        sliced = slice_sections(load_doc(entry), entry.sections)
+        for section in entry.sections:
+            if f"[section {section} not located in RFC {entry.number}]" in sliced:
+                problems.append(f"RFC{entry.number}: section {section} not found")
+    return problems

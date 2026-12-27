@@ -62,6 +62,60 @@ characters, and the clauses that describe field and body syntax are a fraction
 of that. `rfcs/index.yaml` names the sections per RFC; leave `sections` empty
 for the whole document.
 
+## Hunting ambiguity, not just syntax
+
+A grammar derived only from ABNF produces *valid* requests, and valid requests
+mostly agree. The disagreements live where the prose is vague.
+
+So the brain hunts those clauses first, in two deterministic-then-interpretive
+stages:
+
+**1. Scan (free, no API call).** `chimera brain scan` greps the corpus for
+clauses carrying a permissive RFC 2119 keyword (`SHOULD`, `MAY`, `OPTIONAL` —
+not `MUST`, which is where implementations agree) or one of ~30 hedging phrases:
+"undefined", "implementation-defined", "for historical reasons", "tolerant",
+"silently", "arbitrary". Each candidate carries its RFC, section and line.
+
+Candidates are *ranked*, not truncated — an arbitrary first-N would be dominated
+by whichever RFC is first in the index. Preference order: clauses that are both
+permissive and hedged, then superseded documents, then spread across RFCs so one
+verbose specification cannot crowd out the rest.
+
+On the multipart and XML topics this finds 179 candidates across 16 RFCs,
+and the top of the ranking is genuinely the right material — RFC 7578 §4.2's
+"filenames MAY be percent-encoded", §4.7's deprecated-but-still-sent
+Content-Transfer-Encoding, RFC 1867 §3.3's "arbitrary".
+
+**2. Interpret.** `chimera brain ambiguities` asks which candidates actually
+admit two *implementations*, which is a narrower test than "the text is vague".
+Each record carries the clause quoted verbatim, at least two readings with their
+consequences, a discriminating input, whether the divergence can reach the first
+parsed field, and a confidence.
+
+The clause quote is **checked back against the text that was supplied**. A
+fabricated quote — an ambiguity that reads plausibly, cites a section, and is
+invented — is the failure mode that would quietly corrupt a paper, so it is
+verified rather than trusted. Unverified entries are reported and excluded from
+grammar synthesis.
+
+## Cross-specification conflicts
+
+The corpus deliberately contains superseded documents, which makes a second kind
+of ambiguity available: two specifications that answer the same question
+differently.
+
+The canonical case is XML charset resolution. RFC 3023 §3.1 gives the
+Content-Type charset parameter precedence over the XML declaration's own
+encoding; RFC 7303 obsoletes 3023 and resolves the same question differently. A
+body whose declaration and charset parameter disagree is therefore decoded as
+different text by parsers written against each, with no error on either side.
+
+`find_conflicts` pairs current with superseded documents by topic and asks for
+exactly that: questions where **the same bytes** are handled differently. The
+schema's `same_bytes_differ` flag is the whole test — a difference in wording,
+scope or registration procedure is not something a fuzzer can observe, and "the
+two differ only in presentation" is a common and useful answer.
+
 ## Hypotheses
 
 The brain emits falsifiable predictions alongside the grammar — not topics,
@@ -104,9 +158,13 @@ Credentials: `ant auth login` once, and the SDK picks the profile up with no
 environment variable set. An `ANTHROPIC_API_KEY` works too.
 
 ```bash
-chimera brain fetch                        # download + cache the 15 RFCs
+chimera brain fetch                        # download + cache the 70 RFCs
+chimera brain corpus                       # size per topic; validate sections
+chimera brain scan -t multipart            # ambiguity candidates, no API call
+chimera brain ambiguities -t multipart     # interpret them (costs money)
 chimera brain abnf -t multipart            # inspect extraction, no API call
 chimera brain synthesize -t multipart -t encoding \
+  --ambiguities grammars/generated/ambiguities.yaml \
   -f "Content-Disposition parameter parsing: quoting, duplication, RFC 2231 \
       continuations alongside a plain filename" \
   --extend grammars/multipart-core.yaml

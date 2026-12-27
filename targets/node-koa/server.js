@@ -5,7 +5,9 @@
 const Koa = require('koa');
 // formidable v3 exports a named factory, not a default callable.
 const { formidable } = require('formidable');
-const { field, report, dumps, version } = require('/lib/report.js');
+const { field, report, dumps, version, fieldsFromJson, fieldsFromXml,
+        bodyKind, JSON_PARSER, XML_PARSER } = require('/lib/report.js');
+const { XMLParser } = require('fast-xml-parser');
 
 const PORT = Number(process.env.PORT || 8080);
 const TARGET = 'node-koa';
@@ -15,11 +17,13 @@ app.use(async (ctx) => {
   const fields = [];
   let parseError = null;
   let bodyLen = 0;
+  // Declared outside the try: the report below names the parser, so a throw
+  // must not leave it out of scope.
+  const kind = bodyKind(ctx.headers['content-type']);
+  let parser = 'formidable';
 
   try {
-    const ctype = (ctx.headers['content-type'] || '').toLowerCase();
-
-    if (ctype.includes('multipart/')) {
+    if (kind === 'multipart') {
       const form = formidable({
         multiples: true,
         maxFiles: 100,
@@ -55,17 +59,21 @@ app.use(async (ctx) => {
       });
       const raw = Buffer.concat(chunks);
       bodyLen = raw.length;
-      if (ctype.includes('urlencoded')) {
+      if (kind === 'urlencoded') {
         // Node's own querystring parser -- the Koa default path.
+        parser = 'node-URLSearchParams';
         const parsed = new URLSearchParams(raw.toString('latin1'));
         for (const [name, value] of parsed) fields.push(field(name, value, 'text'));
-      } else if (ctype.includes('json')) {
-        const doc = JSON.parse(raw.toString('utf8'));
-        if (doc && typeof doc === 'object') {
-          for (const [name, value] of Object.entries(doc)) {
-            fields.push(field(name, typeof value === 'object' ? JSON.stringify(value) : value, 'text'));
-          }
-        }
+      } else if (kind === 'json') {
+        parser = JSON_PARSER;
+        const [jsonFields, jsonErr] = fieldsFromJson(raw);
+        fields.push(...jsonFields);
+        if (jsonErr) parseError = jsonErr;
+      } else if (kind === 'xml') {
+        parser = XML_PARSER;
+        const [xmlFields, xmlErr] = fieldsFromXml(raw, XMLParser);
+        fields.push(...xmlFields);
+        if (xmlErr) parseError = xmlErr;
       }
     }
   } catch (err) {
@@ -76,7 +84,7 @@ app.use(async (ctx) => {
     target: TARGET,
     framework: 'koa',
     framework_version: version('koa'),
-    parser: 'formidable',
+    parser,
     request_id: ctx.headers['x-chimera-id'] || '',
     method: ctx.method,
     path: ctx.path || ctx.url,

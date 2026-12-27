@@ -2,7 +2,9 @@
 // Fastify target: @fastify/multipart (busboy) and @fastify/formbody.
 
 const Fastify = require('fastify');
-const { field, report, dumps, version } = require('/lib/report.js');
+const { field, report, dumps, version, fieldsFromJson, fieldsFromXml,
+        bodyKind, JSON_PARSER, XML_PARSER } = require('/lib/report.js');
+const { XMLParser } = require('fast-xml-parser');
 
 const PORT = Number(process.env.PORT || 8080);
 const TARGET = 'node-fastify';
@@ -26,12 +28,12 @@ async function main() {
     done(null, body);
   });
 
-  const respond = (request, reply, fields, parseError, bodyLen) => {
+  const respond = (request, reply, fields, parseError, bodyLen, parser) => {
     const doc = report({
       target: TARGET,
       framework: 'fastify',
       framework_version: version('fastify'),
-      parser: 'busboy',
+      parser: parser || 'busboy',
       request_id: request.headers['x-chimera-id'] || '',
       method: request.method,
       path: request.url,
@@ -47,10 +49,11 @@ async function main() {
     const fields = [];
     let parseError = null;
     let bodyLen = 0;
+    const kind = bodyKind(request.headers['content-type']);
+    let parser = 'busboy';
 
     try {
-      const ctype = (request.headers['content-type'] || '').toLowerCase();
-      if (ctype.includes('multipart/')) {
+      if (kind === 'multipart') {
         for await (const part of request.parts()) {
           if (part.type === 'file') {
             const buf = await part.toBuffer();
@@ -60,24 +63,55 @@ async function main() {
             fields.push(field(part.fieldname, part.value, 'text'));
           }
         }
-      } else if (Buffer.isBuffer(request.body)) {
-        bodyLen = request.body.length;
-      } else if (request.body && typeof request.body === 'object') {
-        for (const [name, value] of Object.entries(request.body)) {
-          fields.push(field(name, value, 'text'));
+      } else {
+        const raw = Buffer.isBuffer(request.body)
+          ? request.body
+          : Buffer.from(typeof request.body === 'string' ? request.body : '', 'utf8');
+        bodyLen = raw.length;
+
+        if (kind === 'json') {
+          // Fastify's built-in application/json parser takes precedence over
+          // the catch-all registered above, so request.body arrives already
+          // parsed. That IS the behaviour to measure -- re-parsing a Buffer
+          // that was never populated reported "unexpected end of JSON input"
+          // for every request.
+          parser = 'fastify-json/' + JSON_PARSER;
+          if (request.body && typeof request.body === 'object'
+              && !Buffer.isBuffer(request.body)) {
+            for (const [name, value] of Object.entries(request.body)) {
+              fields.push(field(name, typeof value === 'object' && value !== null
+                ? JSON.stringify(value) : value, 'text'));
+            }
+          } else {
+            const [jsonFields, jsonErr] = fieldsFromJson(raw);
+            fields.push(...jsonFields);
+            if (jsonErr) parseError = jsonErr;
+          }
+        } else if (kind === 'xml') {
+          parser = XML_PARSER;
+          const [xmlFields, xmlErr] = fieldsFromXml(raw, XMLParser);
+          fields.push(...xmlFields);
+          if (xmlErr) parseError = xmlErr;
+        } else if (request.body && typeof request.body === 'object'
+                   && !Buffer.isBuffer(request.body)) {
+          // @fastify/formbody has already parsed an urlencoded body.
+          parser = '@fastify/formbody';
+          for (const [name, value] of Object.entries(request.body)) {
+            fields.push(field(name, value, 'text'));
+          }
         }
       }
     } catch (err) {
       parseError = err;
     }
 
-    return respond(request, reply, fields, parseError, bodyLen);
+    return respond(request, reply, fields, parseError, bodyLen, parser);
   });
 
   // A framework-level error (bad request line, unparseable headers) still has
   // to come back as a report, or the oracle cannot tell it from a dead target.
   app.setErrorHandler((err, request, reply) => {
-    respond(request, reply, [], err, 0);
+    respond(request, reply, [], err, 0, 'busboy');
   });
 
   await app.listen({ port: PORT, host: '0.0.0.0' });

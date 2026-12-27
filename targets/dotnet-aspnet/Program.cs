@@ -42,6 +42,7 @@ app.Run(async context =>
 
     string? contentType = context.Request.ContentType;
     var lowered = contentType?.ToLowerInvariant() ?? string.Empty;
+    var parser = "kestrel-MultipartReader";
 
     try
     {
@@ -99,8 +100,69 @@ app.Run(async context =>
             var raw = ms.ToArray();
             bodyLen = raw.Length;
 
-            if (lowered.Contains("urlencoded"))
+            if (lowered.Contains("json"))
             {
+                // System.Text.Json via JsonDocument: its property enumerator
+                // yields members in document order, unlike a Dictionary.
+                parser = "dotnet-System.Text.Json";
+                try
+                {
+                    using var json = JsonDocument.Parse(raw);
+                    var root = json.RootElement;
+                    if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+                    {
+                        root = root[0];
+                    }
+                    if (root.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var member in root.EnumerateObject())
+                        {
+                            var text = member.Value.ValueKind == JsonValueKind.String
+                                ? member.Value.GetString() ?? string.Empty
+                                : member.Value.GetRawText();
+                            fields.Add(MkField(member.Name, text, "text", null));
+                        }
+                    }
+                }
+                catch (JsonException ex)
+                {
+                    parseError = Truncate($"{ex.GetType().Name}: {ex.Message}");
+                }
+            }
+            else if (lowered.Contains("xml"))
+            {
+                // XmlDocument is .NET's default DOM parser. DtdProcessing is
+                // left at its default deliberately: what the default does is
+                // the measurement.
+                parser = "dotnet-System.Xml.XmlDocument";
+                try
+                {
+                    var xml = new System.Xml.XmlDocument();
+                    xml.LoadXml(Latin1(raw));
+                    var root = xml.DocumentElement;
+                    if (root is not null)
+                    {
+                        foreach (System.Xml.XmlNode child in root.ChildNodes)
+                        {
+                            if (child.NodeType != System.Xml.XmlNodeType.Element) continue;
+                            fields.Add(MkField(child.Name, child.InnerText, "text", null));
+                            if (child.Attributes is null) continue;
+                            foreach (System.Xml.XmlAttribute attr in child.Attributes)
+                            {
+                                fields.Add(MkField(
+                                    $"{child.Name}@{attr.Name}", attr.Value, "text", null));
+                            }
+                        }
+                    }
+                }
+                catch (System.Xml.XmlException ex)
+                {
+                    parseError = Truncate($"{ex.GetType().Name}: {ex.Message}");
+                }
+            }
+            else if (lowered.Contains("urlencoded"))
+            {
+                parser = "dotnet-Uri.UnescapeDataString";
                 // Split then decode per pair, preserving emission order.
                 foreach (var pair in Latin1(raw).Split('&'))
                 {
@@ -135,7 +197,7 @@ app.Run(async context =>
         ["lang"] = "dotnet",
         ["framework"] = "aspnetcore",
         ["framework_version"] = Environment.Version.ToString(),
-        ["parser"] = "kestrel-MultipartReader",
+        ["parser"] = parser,
         ["request_id"] = context.Request.Headers["X-Chimera-Id"].ToString(),
         ["method"] = context.Request.Method,
         ["path"] = context.Request.Path.ToString(),

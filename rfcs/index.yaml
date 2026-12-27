@@ -1,105 +1,652 @@
-# The RFC corpus the brain reads.
+# The RFC corpus.
 #
-# `sections` limits what is quoted into the prompt. A full RFC 9110 is ~250k
-# characters; the clauses that actually describe field and body syntax are a
-# fraction of that, and quoting the rest just inflates every cached prefix.
-# Leave `sections` empty to use the whole document.
+# Every number, status and obsoletion relation here was verified against
+# rfc-editor.org's own index, not recalled -- see scripts/rfc_graph.py, which
+# walks the obsoletion graph and reports relatives an index has left out:
 #
-# `topic` groups RFCs so a synthesis run can target one area:
-#   chimera brain synthesize --topic multipart --focus "boundary delimiter edges"
+#   python scripts/rfc_graph.py --index rfc-index.xml --check rfcs/index.yaml
+#
+# WHY THE SUPERSEDED DOCUMENTS ARE HERE
+#
+# A parser implements the specification that was current when it was written,
+# and then keeps that behaviour for a decade for compatibility. RFC 2616 is
+# obsolete and is still the better predictor of what most HTTP/1.1 code does
+# than RFC 9112 is. php-src's multipart parser is called rfc1867.c; RFC 1867 was
+# declared HISTORIC in 2000. RFC 4627 *required* a JSON text to be an object or
+# array, which is why some parsers still reject a bare top-level string.
+#
+# So `status` is a first-class field: current, obsoleted, or historic. A
+# disagreement between a current and a superseded clause is itself a prediction
+# about which implementations will diverge, and the brain is told to look for
+# exactly that (see topic.cross-spec conflicts in docs/brain.md).
+#
+# COST
+#
+# This catalogue is deliberately larger than any single prompt. The corpus that
+# gets quoted is a topic-filtered subset -- `chimera brain synthesize -t json`
+# -- and `build_corpus_block` refuses an assembly over the token budget rather
+# than silently sending a fortune. `sections` narrows each document further;
+# an empty list means the whole document, which is only sane for short ones.
+#
+# `sections` that cannot be located are reported by `chimera brain corpus
+# --check`, so a wrong section number degrades visibly instead of quietly
+# dropping the clause that mattered.
 
 rfcs:
-  # ---- core HTTP semantics and syntax ----
+
+  # ======================================================================
+  # core -- HTTP message syntax and semantics
+  # ======================================================================
+
   - number: "9110"
     title: "HTTP Semantics"
     topic: core
-    why: "Field syntax, method semantics, content negotiation, Content-Length."
-    sections: ["5", "6", "8", "9"]
+    status: current
+    why: "Field syntax, method semantics, Content-Length, representation data."
+    sections: ["5", "6", "8", "9", "B"]
 
   - number: "9112"
     title: "HTTP/1.1"
     topic: core
-    why: "Request line, message framing, obs-fold, Transfer-Encoding."
-    sections: ["2", "3", "5", "6", "7"]
+    status: current
+    why: "Request line, framing, obs-fold, Transfer-Encoding, message parsing."
+    sections: ["2", "3", "5", "6", "7", "B"]
+
+  - number: "9111"
+    title: "HTTP Caching"
+    topic: core
+    status: current
+    why: "Heuristics and field handling a cache applies before an origin sees it."
+    sections: ["4", "5"]
 
   - number: "9113"
     title: "HTTP/2"
     topic: core
-    why: "Field-section differences that matter when a proxy downgrades to HTTP/1.1."
+    status: current
+    why: "Field-section rules that matter when a proxy downgrades h2 to HTTP/1.1."
     sections: ["8"]
 
-  # ---- MIME: the body-parsing substrate ----
-  - number: "2045"
-    title: "MIME Part One: Format of Internet Message Bodies"
-    topic: multipart
-    why: "Content-Type parameter syntax, quoted-string, tspecials."
-    sections: ["5"]
+  - number: "7230"
+    title: "HTTP/1.1: Message Syntax and Routing"
+    topic: core
+    status: obsoleted
+    why: >-
+      Obsoleted by 9110/9112, and the specification most deployed HTTP/1.1
+      parsers were actually written against. Appendix A lists what it changed
+      from 2616, which is a map of where implementations split.
+    sections: ["3", "4", "A"]
 
-  - number: "2046"
-    title: "MIME Part Two: Media Types"
-    topic: multipart
-    why: "The multipart boundary rules -- delimiter, close-delimiter, epilogue."
-    sections: ["5.1"]
+  - number: "7231"
+    title: "HTTP/1.1: Semantics and Content"
+    topic: core
+    status: obsoleted
+    why: "Obsoleted by 9110. Method and representation semantics as widely implemented."
+    sections: ["3", "4"]
+
+  - number: "7235"
+    title: "HTTP/1.1: Authentication"
+    topic: core
+    status: obsoleted
+    why: "Obsoleted by 9110. Credential field parsing."
+    sections: ["2"]
+
+  - number: "2616"
+    title: "HTTP/1.1"
+    topic: core
+    status: obsoleted
+    why: >-
+      THE legacy specification: obsoleted by 7230-7235 in 2014 and still the
+      basis of an enormous amount of shipped code. Section 19.3 "Tolerant
+      Applications" explicitly instructs implementations to accept malformed
+      input in specific ways, and 19.4 enumerates where HTTP deliberately
+      departs from MIME. Both are direct sources of divergence.
+    sections: ["3", "4", "14", "19"]
+
+  - number: "2068"
+    title: "HTTP/1.1 (original)"
+    topic: core
+    status: obsoleted
+    why: "Obsoleted by 2616. The first HTTP/1.1; some framing text differs."
+    sections: ["3", "4"]
+
+  - number: "1945"
+    title: "HTTP/1.0"
+    topic: core
+    status: current
+    why: >-
+      Informational, never obsoleted. Still reachable: a request claiming
+      HTTP/1.0 is handled by a different code path in most servers.
+    sections: ["4", "7", "8"]
+
+  - number: "2145"
+    title: "Use and Interpretation of HTTP Version Numbers"
+    topic: core
+    status: obsoleted
+    why: "Obsoleted by 7230. How a version token should be compared -- often isn't."
+    sections: []
+
+  # ======================================================================
+  # multipart -- the body format with the richest divergence
+  # ======================================================================
 
   - number: "7578"
     title: "Returning Values from Forms: multipart/form-data"
     topic: multipart
-    why: "The form-data profile every framework implements, and its known gaps."
-    sections: ["4", "5"]
+    status: current
+    why: "The form-data profile every framework implements, and its stated gaps."
+    sections: ["4", "5", "6", "A"]
+
+  - number: "2388"
+    title: "Returning Values from Forms: multipart/form-data"
+    topic: multipart
+    status: obsoleted
+    why: >-
+      Obsoleted by 7578 in 2015. Most multipart parsers predate the
+      replacement; 7578's appendix lists the changes, each of which is a
+      candidate split between older and newer implementations.
+    sections: []
+
+  - number: "1867"
+    title: "Form-based File Upload in HTML"
+    topic: multipart
+    status: historic
+    why: >-
+      Where multipart/form-data comes from, declared HISTORIC in 2000 -- and
+      php-src's parser is still literally named rfc1867.c. Reading this is
+      reading the specification PHP implements.
+    sections: []
+
+  - number: "2046"
+    title: "MIME Part Two: Media Types"
+    topic: multipart
+    status: current
+    why: >-
+      Section 5.1 is the normative multipart grammar: delimiter,
+      close-delimiter, preamble, epilogue, and the rule that trailing
+      whitespace is stripped from a boundary -- which many parsers skip.
+    sections: ["5.1"]
+
+  - number: "2045"
+    title: "MIME Part One: Format of Internet Message Bodies"
+    topic: multipart
+    status: current
+    why: "Content-Type parameter syntax, quoted-string, tspecials, encodings."
+    sections: ["5", "6"]
+
+  - number: "2047"
+    title: "MIME Part Three: Message Header Extensions for Non-ASCII Text"
+    topic: multipart
+    status: current
+    why: "Encoded words. Some parsers decode them in parameters where they must not."
+    sections: ["2", "4", "5"]
+
+  - number: "2049"
+    title: "MIME Part Five: Conformance Criteria and Examples"
+    topic: multipart
+    status: current
+    why: "States what a conforming implementation must tolerate."
+    sections: ["2", "3"]
+
+  - number: "1521"
+    title: "MIME Part One (1993)"
+    topic: multipart
+    status: obsoleted
+    why: "Obsoleted by 2045-2049. The multipart text older code was built on."
+    sections: ["7.2"]
+
+  - number: "1341"
+    title: "MIME (original, 1992)"
+    topic: multipart
+    status: obsoleted
+    why: "Obsoleted by 1521. The first multipart definition."
+    sections: []
 
   - number: "2183"
     title: "Content-Disposition Header Field"
     topic: multipart
-    why: "Disposition parameters: name, filename."
+    status: current
+    why: "Disposition parameters in MIME: name, filename, and their syntax."
     sections: ["2"]
 
-  # ---- parameter and encoding seams ----
-  - number: "2231"
-    title: "MIME Parameter Value and Encoded Word Extensions"
-    topic: encoding
-    why: "Continuation and charset parameters -- widely half-implemented."
-    sections: ["3", "4"]
-
-  - number: "8187"
-    title: "Indicating Character Encoding and Language for HTTP Header Field Parameters"
-    topic: encoding
-    why: "ext-value / filename* alongside a plain filename."
-    sections: ["3"]
+  - number: "1806"
+    title: "Communicating Presentation Information: Content-Disposition"
+    topic: multipart
+    status: obsoleted
+    why: "Experimental, obsoleted by 2183. The original Content-Disposition."
+    sections: []
 
   - number: "6266"
-    title: "Use of the Content-Disposition Header Field in HTTP"
-    topic: encoding
-    why: "How HTTP reuses a MIME header, including the parts it changes."
-    sections: ["4", "5"]
+    title: "Use of Content-Disposition in HTTP"
+    topic: multipart
+    status: current
+    why: "How HTTP reuses a MIME header, including what it changes and forbids."
+    sections: ["4", "5", "A", "B"]
+
+  # ======================================================================
+  # urlencoded -- the format with no current RFC at all
+  # ======================================================================
+
+  - number: "1866"
+    title: "Hypertext Markup Language - 2.0"
+    topic: urlencoded
+    status: historic
+    why: >-
+      The ONLY RFC that ever defined application/x-www-form-urlencoded
+      (section 8.2.1). Declared HISTORIC; the format is now specified only by
+      the WHATWG URL Standard, which is not an RFC. That gap is precisely why
+      '+' versus %20, ';' versus '&', and a key with no '=' are resolved
+      differently by every implementation.
+    sections: ["8.2"]
+
+  - number: "2854"
+    title: "The 'text/html' Media Type"
+    topic: urlencoded
+    status: current
+    why: "Obsoletes 1866/1867 and records that HTML moved out of the RFC series."
+    sections: []
 
   - number: "3986"
     title: "Uniform Resource Identifier (URI): Generic Syntax"
-    topic: encoding
-    why: "Percent-encoding and reserved characters, for urlencoded bodies."
+    topic: urlencoded
+    status: current
+    why: "Percent-encoding and reserved characters -- the decoder half of urlencoded."
     sections: ["2", "3"]
+
+  - number: "2396"
+    title: "Uniform Resource Identifiers (URI): Generic Syntax"
+    topic: urlencoded
+    status: obsoleted
+    why: >-
+      Obsoleted by 3986. Its character classes differ, and older decoders
+      follow it -- a real source of percent-decoding divergence.
+    sections: ["2"]
+
+  - number: "1738"
+    title: "Uniform Resource Locators (URL)"
+    topic: urlencoded
+    status: obsoleted
+    why: "The original URL syntax, with a different unsafe-character set."
+    sections: ["2"]
+
+  # ======================================================================
+  # json
+  # ======================================================================
+
+  - number: "8259"
+    title: "The JavaScript Object Notation (JSON) Data Interchange Format"
+    topic: json
+    status: current
+    why: >-
+      Section 4 says names SHOULD be unique and leaves behaviour on duplicates
+      explicitly undefined, so "the first field" has two defensible answers.
+    sections: ["4", "6", "7", "8", "9", "A"]
+
+  - number: "7159"
+    title: "JSON Data Interchange Format"
+    topic: json
+    status: obsoleted
+    why: "Obsoleted by 8259. Relaxed 4627's top-level restriction."
+    sections: ["4", "6", "8", "A"]
+
+  - number: "4627"
+    title: "The application/json Media Type for JSON"
+    topic: json
+    status: obsoleted
+    why: >-
+      Obsoleted by 7159. REQUIRED a JSON text to be an object or array, which
+      is why some parsers still reject a bare top-level string or number, and
+      specified encoding detection by byte pattern.
+    sections: ["2", "3", "4"]
+
+  - number: "7493"
+    title: "The I-JSON Message Format"
+    topic: json
+    status: current
+    why: "Names the interoperability hazards in JSON explicitly -- a ready-made list."
+    sections: ["2", "3"]
+
+  - number: "7396"
+    title: "JSON Merge Patch"
+    topic: json
+    status: current
+    why: "application/merge-patch+json: a +json suffix type with its own semantics."
+    sections: []
+
+  - number: "6902"
+    title: "JavaScript Object Notation (JSON) Patch"
+    topic: json
+    status: current
+    why: "application/json-patch+json -- another suffix type parsers dispatch on."
+    sections: ["3", "4"]
+
+  # ======================================================================
+  # xml
+  # ======================================================================
+
+  - number: "7303"
+    title: "XML Media Types"
+    topic: xml
+    status: current
+    why: >-
+      Charset handling for XML over HTTP: how a Content-Type charset parameter
+      interacts with the XML declaration's own encoding. The two can disagree,
+      and the resolution rule is widely unimplemented.
+    sections: ["3", "4", "8", "9"]
+
+  - number: "3023"
+    title: "XML Media Types"
+    topic: xml
+    status: obsoleted
+    why: >-
+      Obsoleted by 7303, and it gave a DIFFERENT answer: the charset parameter
+      took precedence over the XML declaration. A parser written against 3023
+      and one written against 7303 decode the same bytes differently. This is
+      the cleanest cross-specification conflict in the whole corpus.
+    sections: ["3", "7", "8"]
+
+  - number: "2376"
+    title: "XML Media Types"
+    topic: xml
+    status: obsoleted
+    why: "Obsoleted by 3023. The first XML media type registration."
+    sections: []
+
+  # Note: XML's own grammar is W3C XML 1.0, not an RFC. The RFCs above govern
+  # media types and charset resolution, which is where HTTP-side divergence
+  # lives. Entity expansion, DTD and namespace behaviour come from the W3C
+  # specification and from each parser's hardening choices.
+
+  # ======================================================================
+  # encoding -- parameters, charsets, transfer encodings
+  # ======================================================================
+
+  - number: "2231"
+    title: "MIME Parameter Value and Encoded Word Extensions"
+    topic: encoding
+    status: current
+    why: "Continuations and charset parameters -- widely half-implemented."
+    sections: ["3", "4", "7"]
+
+  - number: "2184"
+    title: "MIME Parameter Value and Encoded Word Extensions"
+    topic: encoding
+    status: obsoleted
+    why: "Obsoleted by 2231."
+    sections: []
+
+  - number: "8187"
+    title: "Character Encoding and Language for HTTP Header Field Parameters"
+    topic: encoding
+    status: current
+    why: "ext-value / filename* alongside a plain filename, and which wins."
+    sections: ["3", "4"]
+
+  - number: "5987"
+    title: "Character Set and Language Encoding for HTTP Header Field Parameters"
+    topic: encoding
+    status: historic
+    why: "Obsoleted by 8187, which removed the parameter continuations 5987 allowed."
+    sections: []
 
   - number: "3629"
     title: "UTF-8, a transformation format of ISO 10646"
     topic: encoding
-    why: "Overlong forms and surrogate halves -- decoder disagreement."
-    sections: ["3", "10"]
+    status: current
+    why: "Overlong forms and surrogate halves -- decoders disagree on all of them."
+    sections: ["3", "4", "10"]
 
-  # ---- structured field values ----
-  - number: "8941"
+  - number: "2279"
+    title: "UTF-8, a transformation format of ISO 10646"
+    topic: encoding
+    status: obsoleted
+    why: >-
+      Obsoleted by 3629, and it permitted 5- and 6-byte sequences and encodings
+      up to U+7FFFFFFF. Decoders written against it accept sequences 3629
+      forbids.
+    sections: ["2"]
+
+  - number: "2781"
+    title: "UTF-16, an encoding of ISO 10646"
+    topic: encoding
+    status: current
+    why: "BOM handling and unpaired surrogates, for charset=utf-16 bodies."
+    sections: ["3", "4"]
+
+  - number: "5198"
+    title: "Unicode Format for Network Interchange"
+    topic: encoding
+    status: current
+    why: "Normalisation and control characters on the wire."
+    sections: ["2", "3"]
+
+  - number: "4648"
+    title: "The Base16, Base32, and Base64 Data Encodings"
+    topic: encoding
+    status: current
+    why: "Padding and non-alphabet characters -- decoders differ on both."
+    sections: ["3", "4"]
+
+  - number: "2978"
+    title: "IANA Charset Registration Procedures"
+    topic: encoding
+    status: current
+    why: "What a charset name is, and that matching is case-insensitive."
+    sections: ["2"]
+
+  # ======================================================================
+  # fields -- header field value parsing
+  # ======================================================================
+
+  - number: "9651"
     title: "Structured Field Values for HTTP"
     topic: fields
+    status: current
     why: "The newer parsing model, where adopted alongside legacy parsing."
     sections: ["3", "4"]
 
-  - number: "9651"
-    title: "Structured Field Values for HTTP (revision)"
+  - number: "8941"
+    title: "Structured Field Values for HTTP"
     topic: fields
-    why: "Revised structured fields -- supersedes 8941 where implemented."
+    status: obsoleted
+    why: "Obsoleted by 9651; implementations exist against both."
     sections: ["3", "4"]
 
-  # ---- JSON bodies ----
-  - number: "8259"
-    title: "The JavaScript Object Notation (JSON) Data Interchange Format"
+  - number: "6265"
+    title: "HTTP State Management Mechanism"
+    topic: fields
+    status: current
+    why: "Cookie parsing: famously permissive, famously inconsistent."
+    sections: ["4", "5"]
+
+  - number: "2965"
+    title: "HTTP State Management Mechanism"
+    topic: fields
+    status: historic
+    why: "Obsoleted by 6265. Set-Cookie2, and a stricter grammar nobody followed."
+    sections: []
+
+  - number: "7239"
+    title: "Forwarded HTTP Extension"
+    topic: fields
+    status: current
+    why: "A list-valued field with quoted elements, parsed by proxies and apps alike."
+    sections: ["4"]
+
+  - number: "8288"
+    title: "Web Linking"
+    topic: fields
+    status: current
+    why: "Link header parameter parsing, close kin to Content-Disposition's."
+    sections: ["3"]
+
+  - number: "9530"
+    title: "Digest Fields"
+    topic: fields
+    status: current
+    why: "Structured-field integrity headers over a request body."
+    sections: ["2", "3"]
+
+  # ======================================================================
+  # methods -- for the interchangeability campaign
+  # ======================================================================
+
+  - number: "4918"
+    title: "HTTP Extensions for Web Distributed Authoring and Versioning (WebDAV)"
+    topic: methods
+    status: current
+    why: "PROPFIND, PROPPATCH, LOCK -- extension methods that carry bodies."
+    sections: ["9"]
+
+  - number: "5789"
+    title: "PATCH Method for HTTP"
+    topic: methods
+    status: current
+    why: "A body-carrying method added after HTTP/1.1, handled unevenly."
+    sections: ["2"]
+
+  # ======================================================================
+  # abnf -- the metalanguage the grammar is derived from
+  # ======================================================================
+
+  - number: "5234"
+    title: "Augmented BNF for Syntax Specifications: ABNF"
+    topic: abnf
+    status: current
+    why: "How to read every grammar in the corpus."
+    sections: ["2", "3", "4"]
+
+  - number: "7405"
+    title: "Case-Sensitive String Support in ABNF"
+    topic: abnf
+    status: current
+    why: >-
+      ABNF string literals are case-INsensitive by default. Any rule written
+      with a bare quoted literal therefore permits case variation the authors
+      may not have intended -- a systematic source of candidate inputs.
+    sections: []
+
+  # ======================================================================
+  # mediatype -- how a Content-Type is matched at all
+  # ======================================================================
+
+  - number: "6838"
+    title: "Media Type Specifications and Registration Procedures"
+    topic: mediatype
+    status: current
+    why: "Suffix (+json, +xml) semantics and how a type should be matched."
+    sections: ["4"]
+
+  - number: "4288"
+    title: "Media Type Specifications and Registration Procedures"
+    topic: mediatype
+    status: obsoleted
+    why: "Obsoleted by 6838, before the +suffix convention was formalised."
+    sections: []
+
+  # ---- added after an obsoletion-graph audit (scripts/rfc_graph.py) ----
+
+  - number: "1522"
+    title: "MIME Part Two: Message Header Extensions for Non-ASCII Text"
+    topic: multipart
+    status: obsoleted
+    why: "Obsoleted by 2045-2049. Encoded-word rules older header parsers follow."
+    sections: []
+
+  - number: "7232"
+    title: "HTTP/1.1: Conditional Requests"
+    topic: core
+    status: obsoleted
+    why: "Obsoleted by 9110. Validator field parsing, including weak-tag syntax."
+    sections: ["2", "3"]
+
+  - number: "7233"
+    title: "HTTP/1.1: Range Requests"
+    topic: core
+    status: obsoleted
+    why: >-
+      Obsoleted by 9110. Range and Content-Range parsing, and multipart/byteranges
+      -- a second multipart dialect with its own boundary handling.
+    sections: ["2", "4"]
+
+  - number: "7234"
+    title: "HTTP/1.1: Caching"
+    topic: core
+    status: obsoleted
+    why: "Obsoleted by 9111. Cache-Control is a list field parsed by many hops."
+    sections: ["5"]
+
+  - number: "7540"
+    title: "HTTP/2"
+    topic: core
+    status: obsoleted
+    why: >-
+      Obsoleted by 9113. Its field-section rules are what deployed h2
+      implementations follow, and an h2-to-HTTP/1.1 downgrade at a proxy is
+      where those rules meet HTTP/1.1 framing.
+    sections: ["8"]
+
+  - number: "2518"
+    title: "HTTP Extensions for Distributed Authoring -- WEBDAV"
+    topic: methods
+    status: obsoleted
+    why: "Obsoleted by 4918. The original extension-method definitions."
+    sections: ["8"]
+
+  - number: "7386"
+    title: "JSON Merge Patch"
     topic: json
-    why: "Duplicate keys, number forms, and encoding -- parser-defined behaviour."
-    sections: ["4", "6", "8"]
+    status: obsoleted
+    why: "Obsoleted by 7396 within a year; both are implemented."
+    sections: []
+
+  - number: "4234"
+    title: "Augmented BNF for Syntax Specifications: ABNF"
+    topic: abnf
+    status: obsoleted
+    why: "Obsoleted by 5234, before case-sensitive literals existed."
+    sections: []
+
+  - number: "3548"
+    title: "The Base16, Base32, and Base64 Data Encodings"
+    topic: encoding
+    status: obsoleted
+    why: >-
+      Obsoleted by 4648, which changed the treatment of non-alphabet characters
+      and line breaks -- so decoders written against the two differ on
+      exactly the inputs a fuzzer produces.
+    sections: []
+
+  - number: "5988"
+    title: "Web Linking"
+    topic: fields
+    status: obsoleted
+    why: "Obsoleted by 8288. Link parameter parsing as older code implements it."
+    sections: ["5"]
+
+# ======================================================================
+# Deliberate exclusions.
+#
+# These appear in the obsoletion closure of something listed above but are not
+# about request bodies or field parsing. Recorded with a reason so the audit
+# (`scripts/rfc_graph.py --check`) can distinguish "not relevant" from
+# "overlooked", which is the only thing that makes the audit actionable.
+# ======================================================================
+
+exclude:
+  "698":  "Telnet extended ASCII -- reached only via RFC 5198's lineage."
+  "1590": "Media type registration procedure, superseded twice; no syntax."
+  "1738": "Kept, see urlencoded. (listed above)"
+  "1808": "Relative URL resolution -- request-target, not body."
+  "1942": "HTML tables; nothing to do with form encoding."
+  "1980": "HTML client-side image maps."
+  "2070": "HTML internationalisation; 1866/1867 carry the form-encoding text."
+  "2278": "Charset registration procedure, superseded; 2978 is listed."
+  "2732": "IPv6 literals in URLs -- request-target, not body."
+  "2818": "HTTP over TLS; transport, not parsing."
+  "3230": "Instance digests, superseded by 9530 which is listed."
+  "4248": "telnet URI scheme."
+  "4266": "gopher URI scheme."
+  "7538": "Status code 308; response-side."
+  "7615": "Authentication-Info response fields; response-side."
+  "7694": "Client-initiated Content-Encoding; listed topic covered by 9110."
+  "8740": "TLS 1.3 with HTTP/2; transport."

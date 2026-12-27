@@ -67,12 +67,13 @@ rules:
   "<canary-key>":
     note: >-
       The canary field name, variously encoded. A parser that percent-decodes
-      the key reports 'chimera_f1'; one that does not reports the literal
-      '%63himera_f1'. Both accept -- and they disagree about the data.
+      the key reports it decoded; one that does not reports the literal
+      escape. Both accept -- and they disagree about the data.
+      _CANARY_NAME_PCT_ is derived from the configured canary, so this stays a
+      real decoder test whatever canary_name is set to.
     alternatives:
       - "(_CANARY_NAME_, opt(prob=0.5))"
-      - "%63himera_f1"
-      - "%43HIMERA_F1"
+      - "_CANARY_NAME_PCT_"
       - " _CANARY_NAME_"
       - "_CANARY_NAME_ "
       - "_CANARY_NAME_<pct>"

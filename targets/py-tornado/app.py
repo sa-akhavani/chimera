@@ -12,7 +12,16 @@ sys.path.insert(0, "/lib")
 import tornado.httputil  # noqa: E402
 import tornado.ioloop  # noqa: E402
 import tornado.web  # noqa: E402
-from chimera_report import dumps, field, report  # noqa: E402
+from chimera_report import (  # noqa: E402
+    JSON_PARSER,
+    XML_PARSER,
+    body_kind,
+    dumps,
+    field,
+    fields_from_json,
+    fields_from_xml,
+    report,
+)
 
 TARGET = "py-tornado"
 
@@ -27,25 +36,38 @@ class EchoHandler(tornado.web.RequestHandler):
         body = self.request.body or b""
         content_type = self.request.headers.get("Content-Type", "")
 
+        kind = body_kind(content_type)
+        parser = "tornado.httputil"
+
         try:
-            arguments: dict = {}
-            files: dict = {}
-            tornado.httputil.parse_body_arguments(
-                content_type, body, arguments, files
-            )
-            for name, values in arguments.items():
-                for value in values:
-                    fields.append(field(name, value, "text"))
-            for name, infos in files.items():
-                for info in infos:
-                    fields.append(
-                        field(name, info["body"], "file", filename=info.get("filename"))
-                    )
+            if kind in ("multipart", "urlencoded", "other"):
+                arguments: dict = {}
+                files: dict = {}
+                tornado.httputil.parse_body_arguments(
+                    content_type, body, arguments, files
+                )
+                for name, values in arguments.items():
+                    for value in values:
+                        fields.append(field(name, value, "text"))
+                for name, infos in files.items():
+                    for info in infos:
+                        fields.append(
+                            field(name, info["body"], "file",
+                                  filename=info.get("filename"))
+                        )
+            elif kind == "json":
+                # Tornado ships no JSON body parser; a handler calls the stdlib
+                # module, so that is the path measured here.
+                parser = JSON_PARSER
+                fields, error = fields_from_json(body)
+            elif kind == "xml":
+                parser = XML_PARSER
+                fields, error = fields_from_xml(body)
         except Exception as exc:
             error = exc
 
         doc = report(
-            TARGET, "python", "tornado", "tornado.httputil",
+            TARGET, "python", "tornado", parser,
             framework_version=getattr(tornado, "version", "unknown"),
             request_id=self.request.headers.get("X-Chimera-Id", ""),
             method=self.request.method or "",

@@ -5,7 +5,9 @@
 const express = require('express');
 const multer = require('multer');
 const bodyParser = require('body-parser');
-const { field, report, dumps, version } = require('/lib/report.js');
+const { field, report, dumps, version, fieldsFromJson, fieldsFromXml,
+        bodyKind, JSON_PARSER, XML_PARSER } = require('/lib/report.js');
+const { XMLParser } = require('fast-xml-parser');
 
 const PORT = Number(process.env.PORT || 8080);
 const TARGET = 'node-express';
@@ -23,12 +25,12 @@ app.use((req, res, next) => {
   next();
 });
 
-function respond(req, res, fields, parseError) {
+function respond(req, res, fields, parseError, parser) {
   const doc = report({
     target: TARGET,
     framework: 'express',
     framework_version: version('express'),
-    parser: 'busboy+body-parser',
+    parser: parser || 'busboy+body-parser',
     request_id: req.headers['x-chimera-id'] || '',
     method: req.method,
     path: req.path || req.url,
@@ -67,16 +69,33 @@ app.all('*', (req, res) => {
       return fields;
     };
 
-    const ctype = (req.headers['content-type'] || '').toLowerCase();
-    if (ctype.includes('multipart/')) {
-      return respond(req, res, collect(), null);
+    const kind = bodyKind(req.headers['content-type']);
+
+    if (kind === 'multipart') {
+      return respond(req, res, collect(), null, 'busboy+body-parser');
     }
 
-    const fallback = ctype.includes('json')
-      ? bodyParser.json({ strict: false, limit: '10mb' })
-      : bodyParser.urlencoded({ extended: true, limit: '10mb' });
+    if (kind === 'xml') {
+      // No Express XML body parser ships by default; fast-xml-parser is the
+      // ecosystem's most-used, so that is the behaviour worth measuring.
+      return bodyParser.raw({ type: () => true, limit: '10mb' })(req, res, (err) => {
+        if (err) return respond(req, res, [], err, XML_PARSER);
+        const [fields, xmlErr] = fieldsFromXml(req.body || Buffer.alloc(0), XMLParser);
+        return respond(req, res, fields, xmlErr, XML_PARSER);
+      });
+    }
 
-    fallback(req, res, (err) => respond(req, res, err ? [] : collect(), err));
+    if (kind === 'json') {
+      // body-parser's own JSON path: it gates on content type and raises its
+      // own error type around JSON.parse.
+      return bodyParser.json({ strict: false, limit: '10mb' })(req, res, (err) =>
+        respond(req, res, err ? [] : collect(), err, 'body-parser-json/' + JSON_PARSER)
+      );
+    }
+
+    return bodyParser.urlencoded({ extended: true, limit: '10mb' })(req, res, (err) =>
+      respond(req, res, err ? [] : collect(), err, 'body-parser-urlencoded')
+    );
   });
 });
 

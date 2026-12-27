@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import re
 from dataclasses import asdict, dataclass, field
 
 import yaml
@@ -39,6 +40,22 @@ class CampaignConfig:
 
     max_generation: int = 12
     depth_bias: float = 0.5
+
+    exhaustion_patience: int = 40
+    """Consecutive pruned iterations before the scheduler widens its search.
+
+    Without this the loop spins: the ledger keeps refusing structures it has
+    already covered and the loop keeps asking for more of the same. A 400-input
+    run against a 16-rule pack delivered 44 and produced nothing from the other
+    356."""
+
+    escalation_steps: int = 3
+    """How many times to widen (adding mutations per step) before giving up."""
+
+    stop_when_exhausted: bool = True
+    """Stop the campaign once widening stops helping, rather than burn the
+    remaining budget. The grammar is the bottleneck at that point, and that is
+    exactly the signal the brain's refinement step consumes."""
     dedup_shapes: bool = True
     prune_on_finding: bool = True
     """The plan's rule. Off only for an ablation measuring what pruning buys."""
@@ -51,6 +68,21 @@ class CampaignConfig:
 
     reportable: list[str] = field(default_factory=lambda: [c.value for c in DEFAULT_REPORTABLE])
     store_raw_for_findings: bool = True
+
+    retest_attempts: int = 3
+    """How many times a finding is re-sent before it is recorded.
+
+    0 disables. Cost is bounded: only inputs that already produced a finding are
+    re-tested, which after dedup and pruning is a small fraction of a campaign.
+    A single observation cannot distinguish a parser that hangs on malformed
+    framing from a JVM pausing for GC while nineteen containers compete for
+    cores."""
+
+    drop_spurious: bool = False
+    """Discard a finding that never reproduces, rather than recording it as
+    spurious. Off by default: 'it did not reproduce' is itself worth keeping in
+    the database, and silently dropping results makes a campaign's counts
+    unauditable."""
 
     connect_timeout: float = 3.0
     read_timeout: float = 5.0
@@ -122,8 +154,59 @@ def load_targets(
                 port=int(entry["port"]),
                 lang=entry.get("lang", ""),
                 framework=entry.get("framework", ""),
+                parser=entry.get("parser", ""),
             )
         )
     if not endpoints:
         raise ValueError(f"no targets selected from {path}")
     return endpoints
+
+
+# ---------------------------------------------------------------------------
+# Canary validity per body format.
+#
+# The canary is a field NAME in four different grammars, and they do not accept
+# the same names. An XML element name may not contain '[', ']', '@' or a space
+# (W3C XML 1.0 NameStartChar/NameChar); a multipart part name goes inside a
+# quoted-string, so a bare '"' terminates it early.
+#
+# Getting this wrong is quiet rather than loud: the probe emits malformed
+# bodies, most parsers reject them, and the coverage table shows "xml: 5/20" --
+# which reads exactly like fourteen targets lacking an XML parser. So it is
+# checked and explained instead of discovered.
+# ---------------------------------------------------------------------------
+
+_XML_NAME_START = re.compile(r"[A-Za-z_:]")
+_XML_NAME_CHARS = re.compile(r"^[A-Za-z0-9_:.\-]*$")
+
+
+def canary_format_problems(name: str, value: str) -> dict[str, str]:
+    """Body formats in which this canary cannot be expressed, with the reason."""
+    problems: dict[str, str] = {}
+
+    if not name:
+        problems["all"] = "the canary name is empty"
+        return problems
+
+    if not _XML_NAME_START.match(name[0]) or not _XML_NAME_CHARS.match(name[1:]):
+        problems["xml"] = (
+            f"{name!r} is not a legal XML element name (W3C XML 1.0 Name: must "
+            "start with a letter, '_' or ':', then letters, digits, '_', ':', "
+            "'.' or '-'). The probe would emit malformed XML and most parsers "
+            "would reject it, which looks like missing XML support."
+        )
+
+    if '"' in name:
+        problems["multipart"] = (
+            f"{name!r} contains a double quote, which terminates the "
+            'Content-Disposition name="..." parameter early.'
+        )
+
+    if "\r" in name or "\n" in name or "\r" in value or "\n" in value:
+        problems.setdefault(
+            "all",
+            "the canary contains CR or LF, which would be framing rather than "
+            "a field name. Put those in the grammar, where they are the point.",
+        )
+
+    return problems

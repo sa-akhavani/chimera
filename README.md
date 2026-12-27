@@ -35,10 +35,10 @@ usually means the running kernel's modules were removed by an update — check
 
 | Part | Where | What it does |
 |---|---|---|
-| **1. RFC brain** | `chimera/brain` | Reads 15 RFCs, extracts ABNF mechanically, emits validated grammar packs and falsifiable hypotheses. |
+| **1. RFC brain** | `chimera/brain` | Reads 70 RFCs (36 current, 34 superseded), extracts ABNF mechanically, hunts underspecified clauses, emits validated grammar packs. |
 | **2. Fuzzer** | `chimera/grammar` | T-Reqs-compatible derivation and mutation, byte-exact and seed-reproducible. |
 | **3. Target fleet** | `targets/` | 20 echo servers, 8 languages, 18 distinct body parsers, one response contract. |
-| **4. Oracle** | `chimera/oracle` | Per-target verdicts, six differential classes, behavioural signatures, feedback to the brain. |
+| **4. Oracle** | `chimera/oracle` | Per-target verdicts, six differential classes, behavioural signatures, parser-independence correction, stability re-testing, delta-debugging. |
 | **5. Method interchange** | `chimera/methods` | Replays identical bytes across every method, registered and malformed. |
 
 Plus `chimera/lineage`, which implements the plan's dedup rule: **a mutation that
@@ -62,7 +62,11 @@ the headline count should not be trusted.
 
 ## The fleet
 
-| Language | Targets | Parsers |
+All 20 targets parse **all four body types** — multipart, form-urlencoded, JSON
+and XML — and declare their parser *per content type*, so the oracle can see that
+five Python targets are five parsers on multipart and one on XML.
+
+| Language | Targets | Parsers (multipart) |
 |---|---|---|
 | Python | flask, django, fastapi, aiohttp, tornado | werkzeug, django multipartparser, python-multipart, aiohttp.multipart, tornado.httputil |
 | Node | express, fastify, koa, hapi | busboy (×2), formidable, pez |
@@ -137,8 +141,39 @@ manually confirmed against the specifications yet: the oracle reports what the
 parsers did, and attributing a finding to a specific clause is the researcher's
 next step, not the tool's.
 
+## Configuring the planted field
+
+The oracle looks for one field, and both halves of it are configurable:
+
+```yaml
+# campaign.yaml
+canary_name: field_alpha
+canary_value: value_beta
+```
+
+Every downstream command reads it back from the run database rather than
+assuming a default, so `replay`, `methods` and `minimize` score against the same
+field the campaign planted. `chimera targets check --canary-name X
+--canary-value Y` probes the fleet with a different one.
+
+Grammars never write the canary out literally — they use `_CANARY_NAME_` and
+`_CANARY_VALUE_`, plus **derived** escaped forms (`_CANARY_NAME_PCT_`,
+`_CANARY_NAME_JSONESC_`, `_CANARY_VALUE_XMLREF_`) so that a rule asking "does
+this parser decode the key before matching it?" stays meaningful whatever the
+canary is. A pack that spelled `%63himera_f1` by hand would be tied to one
+canary and would silently degrade into noise under any other.
+
+One constraint, checked and explained rather than discovered: the canary is a
+field **name** in four different grammars, and they do not accept the same
+names. `user[email]` is not a legal XML element name, so
+`canary_format_problems()` says so instead of letting the coverage table read
+"xml: 5/20" as if fourteen targets lacked XML support.
+
 ## Docs
 
+- [`docs/methodology.md`](docs/methodology.md) — **start here**: the question, the
+  full pipeline diagram, a trace of one input's life, every part in detail,
+  threats to validity
 - [`docs/architecture.md`](docs/architecture.md) — the loop, and why each boundary is where it is
 - [`docs/oracle.md`](docs/oracle.md) — verdicts, differential classes, the pruning rule
 - [`docs/grammar-format.md`](docs/grammar-format.md) — both grammar formats, placeholders, mutation policy
@@ -146,29 +181,65 @@ next step, not the tool's.
 - [`docs/adding-targets.md`](docs/adding-targets.md) — the contract, and what to add next
 - [`targets/_contract/README.md`](targets/_contract/README.md) — the target contract invariants
 
+## Why the corpus includes obsolete specifications
+
+A parser implements whatever was current when it was written, and then keeps
+that behaviour for a decade for compatibility. RFC 2616 is obsolete and still
+predicts deployed HTTP/1.1 behaviour better than RFC 9112 does. php-src's
+multipart parser is called `rfc1867.c`; RFC 1867 was declared HISTORIC in 2000.
+RFC 4627 *required* a JSON text to be an object or array, which is why some
+parsers still reject a bare top-level string.
+
+So 34 of the 70 indexed RFCs are superseded, every number and obsoletion
+relation was verified against rfc-editor.org's own index rather than recalled,
+and `scripts/rfc_graph.py --check` walks the obsoletion closure and fails if any
+relative is neither listed nor explicitly excluded with a reason.
+
+That also makes a second kind of ambiguity available: **two specifications that
+answer the same question differently**. RFC 3023 §3.1 gives the Content-Type
+charset parameter precedence over an XML declaration's own encoding; RFC 7303
+obsoletes it and resolves the same question the other way. A body whose
+declaration and charset disagree is decoded as different text by parsers written
+against each, with no error on either side — and `grammars/xml-core.yaml` is
+built to reach exactly that.
+
 ## Status
 
-Scaffold and boilerplate, verified end to end on real traffic.
+Verified end to end on real traffic.
 
-- **All 20 target images build, and 20/20 pass the contract check** across 8
-  languages — `chimera targets check` sends one unambiguously valid request and
-  insists every target recovers the canary and reports a conforming document.
-- A 400-iteration campaign against the full fleet produced **22 findings, 21 of
-  them behaviourally distinct** (1.05 witnesses per finding): 9 content
-  disagreements, 12 split-accepts, 1 liveness. Findings replay deterministically.
-- 59 tests cover the grammar engine, oracle, lineage ledger, method swapping,
-  and fleet/contract consistency.
-- The brain's code paths are complete and its deterministic parts (RFC fetch,
-  ABNF extraction, schema, validation) are exercised, but **no synthesis call
-  has been made against the API** — that spends money and is the first thing to
-  try next.
+- **All 20 target images build; 20/20 parse all 4 body types.**
+  `chimera targets check --strict` probes every target with one unambiguously
+  valid request of each type and insists the canary comes back.
+- A 300-iteration campaign across multipart + XML produced 29 findings, every
+  one re-tested 3/3 stable, with parser-independence notes attached.
+- **98 tests** cover the grammar engine, oracle, lineage ledger, replay
+  determinism, method swapping, ambiguity scanning, stability classification,
+  ddmin, and fleet/contract consistency.
+- The brain's deterministic half runs (70-RFC fetch, ABNF extraction, ambiguity
+  scan, corpus budgeting, section validation). **No synthesis call has been made
+  against the API** — that spends money and is the first thing to try next.
 
-The contract gate earned its place during bring-up: it caught six targets that
-would otherwise have produced plausible-looking nonsense. Three Ruby/Python
-targets read the raw body *before* the framework's parser ran, consuming the
-stream so the parser reported "could not find starting boundary" for every
-input — indistinguishable from a very strict parser. Both Rust targets ignored
-`PORT` and collided on 8080 under host networking. None of these are visible in
-a campaign summary; all were caught by one valid request.
+### What bring-up actually caught
 
-See `plan.md` for the original project definition.
+The contract gate and the oracle together caught a long list of harness bugs
+that would otherwise have been published as findings:
+
+- Three targets read the raw body *before* the framework's parser ran,
+  consuming the stream — so the parser reported "could not find starting
+  boundary" for every input, indistinguishable from a very strict parser.
+- Both Rust targets ignored `PORT` and collided on 8080 under host networking.
+- `quick-xml` reports CDATA as a distinct event; my helper only accumulated
+  text, so both Rust targets returned an empty value for any CDATA content
+  while 18 others returned it. The oracle correctly flagged a *content
+  disagreement* — and it was mine, not the parsers'.
+- Ruby 3.3 dropped REXML from its default gems, and `LoadError` is a
+  `ScriptError`, not a `StandardError`, so it escaped the rescue entirely and
+  WEBrick answered 200 with an empty body.
+- `java-spring` read `getInputStream()` before `getParameterMap()`, so Tomcat
+  found nothing left to parse on every urlencoded request.
+
+None of these are visible in a campaign summary. All were caught by one valid
+request per body type, or by a finding that did not survive inspection.
+
+See `plan.md` for the original project definition and `TODO.md` for what is
+done and what is next.

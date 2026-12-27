@@ -114,6 +114,114 @@ correct behaviour — it is the campaign reporting that the grammar is mined out
 which is precisely the signal the brain's refinement step consumes. For a long
 campaign, grow the grammar or set `dedup_shapes: false`.
 
+## Independence: parsers, not targets
+
+Twenty targets are not twenty independent witnesses. `go-gin` and `go-nethttp`
+are both `mime/multipart`; `node-express` and `node-fastify` are both busboy.
+A split reported as `accept=15 reject=5` can be a 3-against-2 split once shared
+parsers are collapsed.
+
+Every target declares its parser in `targets/targets.yaml`, and the field is
+per-content-type: `py-flask` is `werkzeug.formparser` on multipart and
+`flask-get_json/python-stdlib-json` on JSON, so the oracle can see that five
+Python targets are five parsers on multipart and one on XML.
+
+The oracle reports both counts (`accept=12 reject=8 | parsers 12v7`) and adds a
+note when they diverge. It also flags the case where *every* parser appears on
+both sides of a split: that is framework glue around a shared parser, not a
+parser difference, and it is worth knowing before writing it up.
+
+Supplying the parser map does not change the classification — a disagreement is
+a disagreement — only how it should be read.
+
+## Stability: re-testing before believing
+
+A single observation is not a result. The first full-fleet run reported
+`java-vertx` hanging past a 5-second read timeout; that could be a parser
+waiting for bytes that will not come, or a JVM pausing for GC while nineteen
+containers compete for cores. One observation cannot tell them apart.
+
+So a finding is re-sent `retest_attempts` times (default 3) before it is
+recorded, and its signature has to come back:
+
+| Outcome | Meaning |
+|---|---|
+| `stable k/k` | Every re-send agreed. The only claim worth making without caveat. |
+| `FLAKY k/n` | Reproduced sometimes. A **nondeterministic parser** — its own result, arguably a worse one. |
+| `SPURIOUS 0/n` | Never reproduced. Almost always load or timing. |
+
+Stability is *recorded*, not used to discard: silently dropping results makes a
+campaign's counts unauditable. `drop_spurious: true` opts into discarding.
+
+The cost is bounded by construction — only inputs that already produced a
+finding are re-tested, which after dedup and pruning is a small fraction of a
+campaign (15 of 300 inputs in the run this was built against).
+
+This is also what separates a real liveness finding from noise: in that later
+run the hangs were `rust-actix`, reproducing 3/3, while the earlier
+`java-vertx` hang did not recur at all.
+
+## Minimization
+
+`chimera minimize <db>` delta-debugs a finding down to the bytes that matter,
+holding its signature invariant. Two passes:
+
+1. **Lines.** HTTP is line-structured, so a whole header or multipart part is
+   usually removable as a unit. This converges in a fraction of the probes.
+2. **Bytes.** Cleans up what survives.
+
+The invariant is the **signature**, not merely "still a finding". Without that,
+ddmin wanders: it deletes the body, discovers the fleet now splits on something
+else, and reports that as the minimal case. `--class-only` relaxes it when a
+signature is too brittle to hold, at the cost of that guarantee.
+
+It is a separate command rather than part of `fuzz` because minimizing one
+finding costs tens to hundreds of fleet probes — worth paying once for a bug
+report, not worth paying inline for every finding.
+
+Two findings that minimize to the same bytes are one bug. Compare before
+writing either up.
+
+### What it actually buys, measured
+
+On a 285-byte generated multipart request, minimization reached 267 bytes in
+198 fleet probes — a 6% byte reduction. That is not a disappointing result, it
+is the correct one: almost everything left is required framing (request line,
+Host, the Content-Type carrying the boundary, Content-Length) and the two
+anomalies that *are* the finding stand out plainly in what remains:
+
+```
+Content-Type: multipart/form-data; boundary =chimeraBOUNDARY ; charset=utf-8
+Content-Disposition: form-data; name ="chimera_f1"
+```
+
+A space before `=` in both parameters. The line pass removed the one header
+that was genuinely surplus (`X-Chimera-Id`), and the byte pass then confirmed
+that nothing else could go. "Confirmed necessary" is a useful answer.
+
+Expect larger wins on larger inputs — a deeply mutated body with several decoy
+parts has much more to shed than a near-minimal one does.
+
+**One honest caveat.** `Connection: close` cannot be removed, but not because
+any parser needs it: without it the servers keep the connection open, the
+transport waits out its read timeout, and the verdict vector changes. That byte
+is load-bearing for the *harness*, not for the behaviour. A reader of a
+minimized request should know that one line is ours.
+
+### Why minimization is slow, and the two budgets
+
+A healthy fleet probe is ~14 ms. A probe against a *reduced* request is often
+much worse, because reductions truncate bodies and a truncated body is exactly
+what makes a parser sit waiting for the rest of it. At the campaign's 5-second
+read timeout a few hundred probes take the better part of an hour.
+
+So minimization uses its own, much tighter read timeout (`--probe-timeout`,
+default 0.4 s — around 30× the healthy response time) and enforces **both** a
+probe count and a wall clock. The count alone is not enough: it says nothing
+about probes that spend a second each waiting. A hang still changes the verdict
+vector and so correctly rejects the reduction; the timeout only decides what
+that costs.
+
 ## Coverage warnings
 
 `chimera report` flags any target that accepted under 2% of inputs. A target

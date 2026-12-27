@@ -47,6 +47,8 @@ public class EchoApplication {
     List<String> fields = new ArrayList<>();
     String parseError = null;
     int bodyLen = 0;
+    String kind = bodyKind(request.getContentType());
+    String parser = "tomcat-fileupload";
 
     try {
       if (request instanceof MultipartHttpServletRequest multipart) {
@@ -68,16 +70,53 @@ public class EchoApplication {
             fields.add(field(entry.getKey(), value, "text", null));
           }
         }
+      } else if ("urlencoded".equals(kind)) {
+        // getParameterMap() runs Tomcat's own urlencoded parser -- and it must
+        // be called BEFORE the stream is read. Reading getInputStream() first
+        // consumes the body, so Tomcat finds nothing to parse and reports zero
+        // fields for every request, which is indistinguishable from a parser
+        // that considered the body and rejected it.
+        parser = "tomcat-urlencoded";
+        for (Map.Entry<String, String[]> entry : request.getParameterMap().entrySet()) {
+          for (String value : entry.getValue()) {
+            fields.add(field(entry.getKey(), value, "text", null));
+          }
+        }
+        bodyLen = request.getContentLength() < 0 ? 0 : request.getContentLength();
       } else {
         byte[] raw = readAll(request.getInputStream());
         bodyLen = raw.length;
-        String ctype = request.getContentType();
-        if (ctype != null && ctype.toLowerCase().contains("urlencoded")) {
-          // getParameterMap() runs Tomcat's own urlencoded parser.
-          for (Map.Entry<String, String[]> entry : request.getParameterMap().entrySet()) {
-            for (String value : entry.getValue()) {
-              fields.add(field(entry.getKey(), value, "text", null));
+
+        if ("json".equals(kind)) {
+          // Jackson is Spring Boot's bundled JSON mapper; ObjectNode preserves
+          // member order (LinkedHashMap underneath).
+          parser = "jackson-databind";
+          try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper =
+                new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(raw);
+            if (root != null && root.isArray() && root.size() > 0) {
+              root = root.get(0);
             }
+            if (root != null && root.isObject()) {
+              java.util.Iterator<String> names = root.fieldNames();
+              while (names.hasNext()) {
+                String name = names.next();
+                com.fasterxml.jackson.databind.JsonNode value = root.get(name);
+                fields.add(field(
+                    name, value.isTextual() ? value.asText() : value.toString(),
+                    "text", null));
+              }
+            }
+          } catch (Exception e) {
+            parseError = e.getClass().getSimpleName() + ": " + e.getMessage();
+          }
+        } else if ("xml".equals(kind)) {
+          parser = "jaxp-DocumentBuilder";
+          StringBuilder xmlError = new StringBuilder();
+          fields.addAll(fieldsFromXml(raw, xmlError));
+          if (xmlError.length() > 0) {
+            parseError = xmlError.toString();
           }
         }
       }
@@ -94,7 +133,7 @@ public class EchoApplication {
             + "\"lang\":\"java\","
             + "\"framework\":\"spring-boot\","
             + "\"framework_version\":\"" + esc(SpringApplication.class.getPackage().getImplementationVersion()) + "\","
-            + "\"parser\":\"tomcat-fileupload\","
+            + "\"parser\":\"" + esc(parser) + "\","
             + "\"request_id\":\"" + esc(request.getHeader("X-Chimera-Id")) + "\","
             + "\"method\":\"" + esc(request.getMethod()) + "\","
             + "\"path\":\"" + esc(request.getRequestURI()) + "\","
@@ -105,6 +144,67 @@ public class EchoApplication {
             + "}";
 
     return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
+  }
+
+/**
+   * Children of the document element, in order: tag is the name, text content
+   * the value; attributes become tag@attr.
+   *
+   * JAXP's DocumentBuilder is the JDK's default XML parser. No secure-processing
+   * hardening is applied deliberately -- what the default does, including
+   * whether it resolves external entities, is the behaviour under test.
+   */
+  private static List<String> fieldsFromXml(byte[] raw, StringBuilder error) {
+    List<String> out = new ArrayList<>();
+    try {
+      javax.xml.parsers.DocumentBuilderFactory factory =
+          javax.xml.parsers.DocumentBuilderFactory.newInstance();
+      javax.xml.parsers.DocumentBuilder builder = factory.newDocumentBuilder();
+      builder.setErrorHandler(null);
+      org.w3c.dom.Document doc =
+          builder.parse(new java.io.ByteArrayInputStream(raw));
+      org.w3c.dom.Element root = doc.getDocumentElement();
+      if (root == null) {
+        return out;
+      }
+      org.w3c.dom.NodeList children = root.getChildNodes();
+      for (int i = 0; i < children.getLength(); i++) {
+        org.w3c.dom.Node node = children.item(i);
+        if (node.getNodeType() != org.w3c.dom.Node.ELEMENT_NODE) {
+          continue;
+        }
+        org.w3c.dom.Element child = (org.w3c.dom.Element) node;
+        out.add(field(child.getNodeName(), child.getTextContent(), "text", null));
+        org.w3c.dom.NamedNodeMap attrs = child.getAttributes();
+        for (int a = 0; a < attrs.getLength(); a++) {
+          org.w3c.dom.Node attr = attrs.item(a);
+          out.add(field(
+              child.getNodeName() + "@" + attr.getNodeName(),
+              attr.getNodeValue(), "text", null));
+        }
+      }
+    } catch (Exception e) {
+      error.append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());
+    }
+    return out;
+  }
+
+  /** Coarse Content-Type dispatch, substring-wise and case-insensitive. */
+  private static String bodyKind(String contentType) {
+    String ct = contentType == null ? "" : contentType.toLowerCase();
+    if (ct.contains("multipart/")) {
+      return "multipart";
+    }
+    if (ct.contains("urlencoded")) {
+      return "urlencoded";
+    }
+    if (ct.contains("json")) {
+      return "json";
+    }
+    if (ct.contains("xml")) {
+      return "xml";
+    }
+    return "other";
   }
 
   private static byte[] readAll(InputStream in) throws java.io.IOException {

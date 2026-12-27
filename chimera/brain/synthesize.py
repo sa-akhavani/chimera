@@ -24,7 +24,7 @@ from typing import Any
 import yaml
 
 from ..grammar import GrammarPack, pack_from_dict, pack_to_dict
-from .corpus import RfcEntry, build_corpus_block, load_doc, load_index
+from .corpus import RfcEntry, build_corpus_block, load_doc, load_index, select
 from .extract import AbnfSet, extract_many, verify_citations
 from .provider import Brain, BrainError, cached_system, digest, plain_system
 from .schema import PACK_SCHEMA
@@ -77,22 +77,25 @@ def synthesize(
     brain: Brain,
     focus: str,
     topics: list[str] | None = None,
+    statuses: list[str] | None = None,
     entries: list[RfcEntry] | None = None,
     existing: GrammarPack | None = None,
     min_rules: int = 15,
     max_rules: int = 60,
     pack_name: str | None = None,
+    ambiguities: list | None = None,
 ) -> SynthesisResult:
     """Ask the brain for a grammar pack covering ``focus``."""
     entries = entries or load_index()
-    selected = [e for e in entries if not topics or e.topic in topics]
+    selected = select(entries, topics=topics, statuses=statuses)
     if not selected:
         raise BrainError(
-            f"no RFCs match topics {topics}. Known topics: "
+            f"no RFCs match topics={topics} statuses={statuses}. Known topics: "
             + ", ".join(sorted({e.topic for e in entries}))
         )
 
-    corpus = build_corpus_block(selected)
+    # Raises if the assembly is over budget, naming the filter to narrow with.
+    corpus = build_corpus_block(entries, topics=topics, statuses=statuses)
     abnf = extract_many({e.number: load_doc(e).text for e in selected})
 
     existing_block = ""
@@ -105,9 +108,20 @@ def synthesize(
             + "\n```\n"
         )
 
+    ambiguity_block = ""
+    if ambiguities:
+        rendered = "\n\n".join(a.render() for a in ambiguities)
+        ambiguity_block = (
+            "## Recorded ambiguities\n\n"
+            "Clauses quoted from this corpus that admit more than one "
+            "implementation, each checked back against the source text. Cover "
+            "these first.\n\n```\n" + rendered + "\n```\n\n"
+        )
+
     user = _prompt("synthesize.md").format(
         focus=focus,
         existing_block=existing_block,
+        ambiguity_block=ambiguity_block,
         abnf=abnf.render(limit=400) or "(no ABNF extracted -- work from the prose)",
         min_rules=min_rules,
         max_rules=max_rules,

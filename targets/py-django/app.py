@@ -11,7 +11,16 @@ import sys
 sys.path.insert(0, "/lib")
 
 import django  # noqa: E402
-from chimera_report import dumps, field, report  # noqa: E402
+from chimera_report import (  # noqa: E402
+    JSON_PARSER,
+    XML_PARSER,
+    body_kind,
+    dumps,
+    field,
+    fields_from_json,
+    fields_from_xml,
+    report,
+)
 from django.conf import settings  # noqa: E402
 
 settings.configure(
@@ -40,21 +49,35 @@ def echo(request, path=""):
     fields = []
     error = None
     body_len = 0
+    kind = body_kind(request.META.get("CONTENT_TYPE"))
+    parser = "django.http.multipartparser"
+
     try:
-        body_len = len(request.body)
-        for name in request.POST:
-            for value in request.POST.getlist(name):
-                fields.append(field(name, value, "text"))
-        for name in request.FILES:
-            for uploaded in request.FILES.getlist(name):
-                fields.append(
-                    field(name, uploaded.read(), "file", filename=uploaded.name)
-                )
+        raw = request.body
+        body_len = len(raw)
+
+        if kind in ("multipart", "urlencoded", "other"):
+            for name in request.POST:
+                for value in request.POST.getlist(name):
+                    fields.append(field(name, value, "text"))
+            for name in request.FILES:
+                for uploaded in request.FILES.getlist(name):
+                    fields.append(
+                        field(name, uploaded.read(), "file", filename=uploaded.name)
+                    )
+        elif kind == "json":
+            # Django has no JSON body parser outside DRF; a plain Django view
+            # reaches for the stdlib module, so that is what is measured.
+            parser = JSON_PARSER
+            fields, error = fields_from_json(raw)
+        elif kind == "xml":
+            parser = XML_PARSER
+            fields, error = fields_from_xml(raw)
     except Exception as exc:
         error = exc
 
     doc = report(
-        TARGET, "python", "django", "django.http.multipartparser",
+        TARGET, "python", "django", parser,
         framework_version=django.get_version(),
         request_id=request.META.get("HTTP_X_CHIMERA_ID", ""),
         method=request.method or "",

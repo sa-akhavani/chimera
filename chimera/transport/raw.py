@@ -67,6 +67,14 @@ class TargetEndpoint:
     port: int
     lang: str = ""
     framework: str = ""
+    parser: str = ""
+    """The body parser this target actually exercises.
+
+    This, not ``framework``, is the unit of independent evidence. Several
+    frameworks share one parser -- go-gin and go-nethttp are both
+    mime/multipart, node-express and node-fastify are both busboy -- so a
+    15-against-5 target split can be a 3-against-2 parser split. Reporting the
+    first without the second overstates every finding."""
 
 
 @dataclass

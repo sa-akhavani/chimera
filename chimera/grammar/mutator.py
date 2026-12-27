@@ -34,28 +34,54 @@ class MutationOp:
         return f"{self.kind}:{self.symbol}:{self.detail}"
 
 
+def step_rng(key: str) -> random.Random:
+    """The RNG for one mutation step, derived only from its key.
+
+    Mutation must be a pure function of (tree, key) or a recorded
+    ``mutation_log`` is decorative: replaying it would apply *different*
+    operators and reconstruct a different input. Deriving the RNG from a key
+    that is itself recorded -- ``(parent_id, child_id)`` -- is what makes a
+    finding's recipe reproducible, and a bug report should carry a recipe, not
+    a 4 KB blob.
+    """
+    return random.Random(key)
+
+
 class Mutator:
-    def __init__(self, pack: GrammarPack, rng: random.Random):
+    def __init__(self, pack: GrammarPack, rng: random.Random | None = None):
         self.pack = pack
-        self.rng = rng
+        # Fallback RNG, for callers that do not care about reproducibility
+        # (``chimera grammar sample``). The campaign always passes a key.
+        self.rng = rng or random.Random()
         self.char_pool = pack.policy.char_pool or DEFAULT_CHAR_POOL
 
-    def mutate(self, tree: InputTree, count: int | None = None) -> tuple[InputTree, list[MutationOp]]:
+    def mutate(
+        self,
+        tree: InputTree,
+        count: int | None = None,
+        key: str | None = None,
+    ) -> tuple[InputTree, list[MutationOp]]:
         """Return a mutated *copy* of ``tree`` plus the operators applied.
+
+        ``key`` makes the step deterministic: the same (tree, count, key) always
+        yields the same operators. Pass one from anything that will need to
+        reconstruct the result later.
 
         The original is never touched -- the ledger keeps parents around as
         potential ancestors for later descent, so they must stay pristine.
         """
+        rng = step_rng(key) if key is not None else self.rng
+
         policy = self.pack.policy
         if count is None:
             lo = max(1, policy.min_mutations)
             hi = max(lo, policy.max_mutations)
-            count = self.rng.randint(lo, hi)
+            count = rng.randint(lo, hi)
 
         child = tree.clone()
         ops: list[MutationOp] = []
         for _ in range(count):
-            op = self._apply_one(child)
+            op = self._apply_one(child, rng)
             if op is not None:
                 ops.append(op)
         child.mutation_log.extend(str(o) for o in ops)
@@ -63,17 +89,17 @@ class Mutator:
 
     # ---- operator dispatch ------------------------------------------------
 
-    def _apply_one(self, tree: InputTree) -> MutationOp | None:
+    def _apply_one(self, tree: InputTree, rng: random.Random) -> MutationOp | None:
         candidates = tree.mutable_nodes()
         if not candidates:
             return None
-        node = self.rng.choice(candidates)
+        node = rng.choice(candidates)
         kind = self.pack.policy.kind_for(node.symbol or "")
         if kind is MutationKind.TREE:
-            return self._tree_mutation(node)
-        return self._string_mutation(node)
+            return self._tree_mutation(node, rng)
+        return self._string_mutation(node, rng)
 
-    def _tree_mutation(self, node: InputTreeNode) -> MutationOp | None:
+    def _tree_mutation(self, node: InputTreeNode, rng: random.Random) -> MutationOp | None:
         """Regrow ``node`` as a derivation of a symbol drawn from the pool.
 
         T-Reqs semantics: if ``symbol_pool`` is empty, draw from the node's own
@@ -82,13 +108,13 @@ class Mutator:
         pool = self.pack.policy.symbol_pool
         if pool:
             weights = _pool_weights(pool)
-            alt = _weighted_pick(pool, weights, self.rng)
+            alt = _weighted_pick(pool, weights, rng)
             replacement_symbol = alt.template
         else:
             child_symbols = [c.symbol for c in node.children if c.symbol]
             if not child_symbols:
                 return None
-            replacement_symbol = self.rng.choice(child_symbols)
+            replacement_symbol = rng.choice(child_symbols)
 
         if replacement_symbol not in self.pack.rules:
             return None
@@ -97,11 +123,11 @@ class Mutator:
         node.value = None
         original_symbol = node.symbol
         node.symbol = replacement_symbol
-        _expand(node, self.pack, self.rng, depth=node.depth())
+        _expand(node, self.pack, rng, depth=node.depth())
         node.symbol = original_symbol
         return MutationOp("tree", original_symbol or "?", f"regrown-as={replacement_symbol}")
 
-    def _string_mutation(self, node: InputTreeNode) -> MutationOp:
+    def _string_mutation(self, node: InputTreeNode, rng: random.Random) -> MutationOp:
         """Edit the node's rendered bytes in place.
 
         The node keeps its symbol -- the mutation policy must still see it on
@@ -110,19 +136,19 @@ class Mutator:
         fingerprint describe a structure that was never sent.
         """
         data = bytearray(node.render())
-        action = self.rng.choice(("insert", "replace", "delete"))
-        char = self.rng.choice(self.char_pool)
+        action = rng.choice(("insert", "replace", "delete"))
+        char = rng.choice(self.char_pool)
 
         if action == "insert" or not data:
-            pos = self.rng.randint(0, len(data))
+            pos = rng.randint(0, len(data))
             data[pos:pos] = char
             detail = f"insert@{pos}={char.hex()}"
         elif action == "replace":
-            pos = self.rng.randrange(len(data))
+            pos = rng.randrange(len(data))
             data[pos : pos + 1] = char
             detail = f"replace@{pos}={char.hex()}"
         else:
-            pos = self.rng.randrange(len(data))
+            pos = rng.randrange(len(data))
             removed = bytes(data[pos : pos + 1])
             del data[pos : pos + 1]
             detail = f"delete@{pos}was={removed.hex()}"
