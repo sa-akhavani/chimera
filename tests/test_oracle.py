@@ -1,22 +1,22 @@
 """Oracle: verdict classification and differential detection."""
 
 from chimera.oracle import FindingClass, Verdict, analyse, judge
-from chimera.oracle.verdict import TargetVerdict
+from chimera.oracle.verdict import WitnessVerdict
 from chimera.transport.raw import Delivery, Response
 
 CANARY_NAME = "chimera_f1"
 CANARY_VALUE = "chimera_v1"
 
 
-def resp(target: str, fields=None, parse_error=None, delivery=Delivery.JSON, status=200):
+def resp(witness: str, fields=None, parse_error=None, delivery=Delivery.JSON, status=200):
     report = None
     if delivery is Delivery.JSON:
         report = {
-            "target": target,
+            "witness": witness,
             "fields": fields if fields is not None else [],
             "parse_error": parse_error,
         }
-    return Response(target=target, delivery=delivery, status_code=status, report=report)
+    return Response(witness=witness, delivery=delivery, status_code=status, report=report)
 
 
 def canary_field():
@@ -72,8 +72,8 @@ def test_hang_separate_from_rejection():
 # ---- differential analysis ------------------------------------------------
 
 
-def vd(target, verdict, first=None):
-    return TargetVerdict(target=target, verdict=verdict, first_field=first)
+def vd(witness, verdict, first=None):
+    return WitnessVerdict(witness=witness, verdict=verdict, first_field=first)
 
 
 def test_unanimous_is_not_a_finding():
@@ -113,7 +113,7 @@ def test_liveness_outranks_everything():
     assert analyse(verdicts).finding_class is FindingClass.LIVENESS
 
 
-def test_down_targets_excluded_not_counted():
+def test_down_witnesses_excluded_not_counted():
     verdicts = {
         "a": vd("a", Verdict.ACCEPT_CANARY, (CANARY_NAME, CANARY_VALUE)),
         "b": vd("b", Verdict.ACCEPT_CANARY, (CANARY_NAME, CANARY_VALUE)),
@@ -154,7 +154,7 @@ def test_lone_reject_is_opt_in():
 
 
 def test_parser_split_collapses_shared_parsers():
-    """go-gin and go-nethttp are both mime/multipart: two targets, one parser."""
+    """go-gin and go-nethttp are both mime/multipart: two witnesses, one parser."""
     verdicts = {
         "go-gin": vd("go-gin", Verdict.ACCEPT_CANARY, (CANARY_NAME, CANARY_VALUE)),
         "go-nethttp": vd("go-nethttp", Verdict.ACCEPT_CANARY, (CANARY_NAME, CANARY_VALUE)),
@@ -171,7 +171,7 @@ def test_parser_split_collapses_shared_parsers():
     assert diff.finding_class is FindingClass.SPLIT_ACCEPT
     assert diff.accepting_parsers() == ["mime/multipart"]
     assert len(diff.rejecting_parsers()) == 2
-    assert diff.independence() == (3, 4), "3 parsers across 4 targets"
+    assert diff.independence() == (3, 4), "3 parsers across 4 witnesses"
     assert any("only 3" in n for n in diff.notes)
 
 

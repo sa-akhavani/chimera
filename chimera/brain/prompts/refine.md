@@ -2,7 +2,7 @@ A Chimera campaign has run against your grammar. Here is what the oracle saw.
 
 ## Fleet behaviour
 
-Per-target verdict counts. `accept_canary` means the parser recovered the canary
+Per-witness verdict counts. `accept_canary` means the parser recovered the canary
 field intact; `reject_app` means its parser raised; `reject_server` means the
 request never reached the handler.
 
@@ -12,7 +12,7 @@ request never reached the handler.
 
 ## Coverage gaps
 
-Targets that accepted almost nothing. A target near 0% is usually a *grammar*
+Witnesses that accepted almost nothing. A witness near 0% is usually a *grammar*
 problem -- the requests never reach its parser in a form it will consider -- not
 a result about that implementation.
 
@@ -39,7 +39,7 @@ result is worth more to this project than a rule that chases a dead theory.
 Emit rules that:
 - Generalise a confirmed split -- if one byte position produced a disagreement,
   reach the neighbouring positions and the same idea in adjacent constructs.
-- Close a coverage gap -- if a target rejects everything, work out what its
+- Close a coverage gap -- if a witness rejects everything, work out what its
   parser needs to even engage, and add the rules that get a request that far.
 - Abandon exhausted ground -- do not re-emit rules whose whole neighbourhood is
   already covered by a finding. The campaign prunes descent below a finding, so

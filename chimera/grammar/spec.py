@@ -1,6 +1,8 @@
-"""Grammar model and the T-Reqs-compatible alternative syntax.
+"""Grammar model and alternative syntax.
 
-T-Reqs writes a grammar as a plain Python dict::
+Chimera's packs are YAML. The loader also reads an interoperable Python
+``config`` format, published with T-Reqs (Jabiyev et al., CCS 2021), in which a
+grammar is a plain dict::
 
     config.grammar = {
         '<start>':       ['<request>'],
@@ -12,10 +14,10 @@ Each value is a list of alternatives. An alternative is a string of literal
 text and ``<nonterminal>`` references. The optional ``(ALT, opt(prob=P))``
 wrapper gives one alternative an explicit probability.
 
-Chimera keeps that syntax verbatim so existing T-Reqs grammars and published
-seeds still load, and adds, on top of it:
+Both formats share that alternative syntax verbatim, so a grammar written for
+either one loads here unchanged. Chimera's model adds:
 
-* ``MutationPolicy`` -- what T-Reqs spelled as ``symbol_mutation_types``
+* ``MutationPolicy`` -- the interoperable format's ``symbol_mutation_types``
   (0 = tree, 1 = string), expressed as an enum instead of a magic int.
 * ``provenance`` -- RFC id and section behind each rule, so the oracle can
   attribute a finding to the clause it came from.

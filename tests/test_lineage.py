@@ -72,7 +72,7 @@ def test_signature_clustering_collapses_witnesses():
     assert a_is_new, "first witness should be reported as a new behaviour"
     assert not b_is_new, "second should attach to the same cluster, not count again"
     assert cluster_a is cluster_b
-    assert cluster_b.witness_count == 2
+    assert cluster_b.occurrence_count == 2
     assert len(ledger.clusters) == 1
     assert cluster_b.first_input_id == a.input_id
 

@@ -30,9 +30,9 @@ import asyncio
 import time
 from dataclasses import dataclass, field
 
-from ..transport import TargetEndpoint, TransportConfig, broadcast
+from ..transport import TransportConfig, WitnessEndpoint, broadcast
 from .compare import DEFAULT_REPORTABLE, FindingClass, analyse
-from .verdict import judge
+from .verdict import judge, planted_canary
 
 
 @dataclass
@@ -71,7 +71,7 @@ class _Probe:
 
     def __init__(
         self,
-        endpoints: list[TargetEndpoint],
+        endpoints: list[WitnessEndpoint],
         signature: str,
         finding_class: FindingClass,
         canary_name: str,
@@ -123,8 +123,12 @@ class _Probe:
 
         self.count += 1
         responses = await broadcast(self.endpoints, payload, self.transport)
+        # Recomputed per candidate, not hoisted: a reduction can delete the
+        # canary's bytes, and the signature must be judged against what this
+        # candidate actually carried.
+        planted = planted_canary(payload, self.canary_name, self.canary_value)
         verdicts = {
-            name: judge(response, self.canary_name, self.canary_value)
+            name: judge(response, self.canary_name, self.canary_value, planted)
             for name, response in responses.items()
         }
         diff = analyse(verdicts, reportable=self.reportable, parsers=self.parsers)
@@ -189,7 +193,7 @@ async def _ddmin(units: list[bytes], joiner: bytes, probe: _Probe) -> list[bytes
 
 
 async def minimize(
-    endpoints: list[TargetEndpoint],
+    endpoints: list[WitnessEndpoint],
     payload: bytes,
     signature: str,
     finding_class: FindingClass,
@@ -214,10 +218,10 @@ async def minimize(
     # 1 second the first attempt managed 84 probes in 60 s -- still timeout-bound.
     #
     # 0.4 s is ~30x the healthy response time, which is ample headroom for a
-    # target that is merely slow, while treating one that is actually waiting
+    # witness that is merely slow, while treating one that is actually waiting
     # for more bytes as the changed behaviour it is. A hang still changes the
     # verdict vector and therefore the signature, so the reduction is rejected
-    # correctly -- this only decides how long that costs. Raise it if a target
+    # correctly -- this only decides how long that costs. Raise it if a witness
     # is genuinely slow under load and reductions are being rejected wrongly.
     probe_transport = TransportConfig(
         connect_timeout=min(probe_timeout, (transport or TransportConfig()).connect_timeout),

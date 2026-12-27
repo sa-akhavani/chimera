@@ -1,0 +1,320 @@
+# The witness fleet.
+#
+# Build context is `witnesses/` for every service so the Dockerfiles can COPY the
+# shared report helpers from _lib/. Each container listens on 8080 internally
+# and is published on its assigned host port, which is stable across runs: a
+# finding recorded against py-flask in run 3 must mean the same server in run 300.
+#
+#   docker compose -f witnesses/compose.yaml up -d --build
+#   docker compose -f witnesses/compose.yaml ps
+#
+# Bring up one language at a time with a profile while iterating:
+#   docker compose -f witnesses/compose.yaml --profile python up -d --build
+
+name: chimera-witnesses
+
+services:
+
+  py-flask:
+    build:
+      context: .
+      dockerfile: py-flask/Dockerfile
+    image: chimera/py-flask:dev
+    container_name: chimera-py-flask
+    ports:
+      - "127.0.0.1:10001:8080"
+    profiles: ["all", "python"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  py-django:
+    build:
+      context: .
+      dockerfile: py-django/Dockerfile
+    image: chimera/py-django:dev
+    container_name: chimera-py-django
+    ports:
+      - "127.0.0.1:10002:8080"
+    profiles: ["all", "python"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  py-fastapi:
+    build:
+      context: .
+      dockerfile: py-fastapi/Dockerfile
+    image: chimera/py-fastapi:dev
+    container_name: chimera-py-fastapi
+    ports:
+      - "127.0.0.1:10003:8080"
+    profiles: ["all", "python"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  py-aiohttp:
+    build:
+      context: .
+      dockerfile: py-aiohttp/Dockerfile
+    image: chimera/py-aiohttp:dev
+    container_name: chimera-py-aiohttp
+    ports:
+      - "127.0.0.1:10004:8080"
+    profiles: ["all", "python"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  py-tornado:
+    build:
+      context: .
+      dockerfile: py-tornado/Dockerfile
+    image: chimera/py-tornado:dev
+    container_name: chimera-py-tornado
+    ports:
+      - "127.0.0.1:10005:8080"
+    profiles: ["all", "python"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  node-express:
+    build:
+      context: .
+      dockerfile: node-express/Dockerfile
+    image: chimera/node-express:dev
+    container_name: chimera-node-express
+    ports:
+      - "127.0.0.1:10006:8080"
+    profiles: ["all", "node"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  node-fastify:
+    build:
+      context: .
+      dockerfile: node-fastify/Dockerfile
+    image: chimera/node-fastify:dev
+    container_name: chimera-node-fastify
+    ports:
+      - "127.0.0.1:10007:8080"
+    profiles: ["all", "node"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  node-koa:
+    build:
+      context: .
+      dockerfile: node-koa/Dockerfile
+    image: chimera/node-koa:dev
+    container_name: chimera-node-koa
+    ports:
+      - "127.0.0.1:10008:8080"
+    profiles: ["all", "node"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  node-hapi:
+    build:
+      context: .
+      dockerfile: node-hapi/Dockerfile
+    image: chimera/node-hapi:dev
+    container_name: chimera-node-hapi
+    ports:
+      - "127.0.0.1:10009:8080"
+    profiles: ["all", "node"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  go-nethttp:
+    build:
+      context: .
+      dockerfile: go-nethttp/Dockerfile
+    image: chimera/go-nethttp:dev
+    container_name: chimera-go-nethttp
+    ports:
+      - "127.0.0.1:10010:8080"
+    profiles: ["all", "go"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  go-gin:
+    build:
+      context: .
+      dockerfile: go-gin/Dockerfile
+    image: chimera/go-gin:dev
+    container_name: chimera-go-gin
+    ports:
+      - "127.0.0.1:10011:8080"
+    profiles: ["all", "go"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  go-fiber:
+    build:
+      context: .
+      dockerfile: go-fiber/Dockerfile
+    image: chimera/go-fiber:dev
+    container_name: chimera-go-fiber
+    ports:
+      - "127.0.0.1:10012:8080"
+    profiles: ["all", "go"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  rust-actix:
+    build:
+      context: .
+      dockerfile: rust-actix/Dockerfile
+    image: chimera/rust-actix:dev
+    container_name: chimera-rust-actix
+    ports:
+      - "127.0.0.1:10013:8080"
+    profiles: ["all", "rust"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  rust-axum:
+    build:
+      context: .
+      dockerfile: rust-axum/Dockerfile
+    image: chimera/rust-axum:dev
+    container_name: chimera-rust-axum
+    ports:
+      - "127.0.0.1:10014:8080"
+    profiles: ["all", "rust"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  java-spring:
+    build:
+      context: .
+      dockerfile: java-spring/Dockerfile
+    image: chimera/java-spring:dev
+    container_name: chimera-java-spring
+    ports:
+      - "127.0.0.1:10015:8080"
+    profiles: ["all", "java"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  java-vertx:
+    build:
+      context: .
+      dockerfile: java-vertx/Dockerfile
+    image: chimera/java-vertx:dev
+    container_name: chimera-java-vertx
+    ports:
+      - "127.0.0.1:10016:8080"
+    profiles: ["all", "java"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  ruby-sinatra:
+    build:
+      context: .
+      dockerfile: ruby-sinatra/Dockerfile
+    image: chimera/ruby-sinatra:dev
+    container_name: chimera-ruby-sinatra
+    ports:
+      - "127.0.0.1:10017:8080"
+    profiles: ["all", "ruby"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  ruby-rails:
+    build:
+      context: .
+      dockerfile: ruby-rails/Dockerfile
+    image: chimera/ruby-rails:dev
+    container_name: chimera-ruby-rails
+    ports:
+      - "127.0.0.1:10018:8080"
+    profiles: ["all", "ruby"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  php-native:
+    build:
+      context: .
+      dockerfile: php-native/Dockerfile
+    image: chimera/php-native:dev
+    container_name: chimera-php-native
+    ports:
+      - "127.0.0.1:10019:8080"
+    profiles: ["all", "php"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+  dotnet-aspnet:
+    build:
+      context: .
+      dockerfile: dotnet-aspnet/Dockerfile
+    image: chimera/dotnet-aspnet:dev
+    container_name: chimera-dotnet-aspnet
+    ports:
+      - "127.0.0.1:10020:8080"
+    profiles: ["all", "dotnet"]
+    restart: unless-stopped
+    # No healthcheck probe: an HTTP probe would send requests the campaign did
+    # not generate, polluting any witness that logs or counts them. `make up`
+    # waits on the contract check instead.
+    networks: [chimera]
+
+networks:
+  chimera:
+    driver: bridge

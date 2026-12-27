@@ -60,7 +60,7 @@ config.char_pool = [chr(i) for i in range(0x00, 0x80)]
 config.min_num_mutations = 1
 config.max_num_mutations = 1
 
-# Unused by Chimera (targets come from targets/targets.yaml) but kept so the
+# Unused by Chimera (witnesses come from witnesses/witnesses.yaml) but kept so the
 # file still loads in stock T-Reqs.
 config.target_urls = [f'http://localhost:{10001 + i}/' for i in range(8)]
 config.target_host_headers = ['localhost'] * 8

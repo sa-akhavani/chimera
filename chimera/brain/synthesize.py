@@ -249,7 +249,7 @@ def _canary_reachable(pack: GrammarPack) -> list[str]:
                 return []
     return [
         "no rule can emit _CANARY_NAME_ -- the oracle would have nothing to "
-        "look for and every target would score accept_empty or reject"
+        "look for and every witness would score accept_empty or reject"
     ]
 
 

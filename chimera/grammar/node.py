@@ -1,9 +1,9 @@
 """Input-tree nodes.
 
-Mirrors T-Reqs' `input_tree_node.py` but keeps bytes, not str, at the leaves.
-HTTP is a byte protocol: the moment you round-trip a request through `str` you
-lose the ability to emit a lone \\r, an invalid UTF-8 continuation byte, or a
-NUL inside a header value -- which is exactly the input space we care about.
+Bytes at the leaves, not str. HTTP is a byte protocol: the moment a request is
+round-tripped through `str` you lose the ability to emit a lone \\r, an invalid
+UTF-8 continuation byte, or a NUL inside a header value -- which is exactly the
+input space we care about.
 """
 
 from __future__ import annotations

@@ -1,0 +1,56 @@
+# Edges: what sits in front of the witnesses.
+#
+# An observation is an (edge, witness) pair, never a witness alone. The same
+# twenty parsers behind two different proxies are two experiments, and the
+# difference between them is itself a result. See docs/edges.md.
+#
+# ROUTING. Every pair gets its own host:port -- an edge listens on one port per
+# witness and forwards to that witness. Addressing a pair therefore means
+# opening a different socket, never changing the request, so every pair
+# receives byte-identical input. Routing by path prefix or by Host header would
+# mean rewriting the bytes under test, and a difference between two pairs could
+# then come from the edge, the parser, or the rewrite, with no way to tell.
+#
+# `port_base` is the first port of an edge's listener block: the witness on
+# 10001 is served at port_base + 0, the one on 10020 at port_base + 19.
+#
+# `software` is to edges what `parser` is to witnesses -- the unit of
+# independent evidence. Four edges running the same nginx build are one
+# witness to an edge effect, not four.
+#
+# The proxies below are shipped disabled. Enable them after `make up-edges`,
+# which generates their configs and starts them; a campaign pointed at an edge
+# that is not listening records twenty refused connections, not a finding.
+
+witness_port_base: 10001
+
+edges:
+  - name: direct
+    kind: none
+    software: none
+    notes: >
+      The control. No intermediary: the client speaks to the witness. Every
+      other edge is compared against this one, so dropping it from a run means
+      edge effects can only be measured relative to another edge.
+
+  - name: nginx
+    kind: proxy
+    host: 127.0.0.1
+    port_base: 11001
+    software: nginx
+    version: "1.27"
+    enabled: true
+    notes: >
+      Default proxy_pass configuration, deliberately: the question is what a
+      stock deployment does, not what a hardened one can be made to do.
+
+  - name: haproxy
+    kind: lb
+    host: 127.0.0.1
+    port_base: 12001
+    software: haproxy
+    version: "3.0"
+    enabled: true
+    notes: >
+      HTTP mode, default normalisation. A load balancer rather than a proxy,
+      and it parses the request line and headers itself before forwarding.

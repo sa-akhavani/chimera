@@ -23,10 +23,10 @@ class Delivery(str, Enum):
     """What happened at the wire level, before any parsing judgement."""
 
     JSON = "json"
-    """Target answered and its body parsed as the contract JSON."""
+    """Witness answered and its body parsed as the contract JSON."""
 
     NON_JSON = "non_json"
-    """Target answered, but not with a contract report (its HTTP layer, a 400
+    """Witness answered, but not with a contract report (its HTTP layer, a 400
     page, a stack trace). Means: rejected before the app handler ran."""
 
     EMPTY = "empty"
@@ -37,7 +37,7 @@ class Delivery(str, Enum):
     than Content-Length promised -- itself a finding."""
 
     REFUSED = "refused"
-    """Nothing listening. A target that died, which the campaign must notice
+    """Nothing listening. A witness that died, which the campaign must notice
     rather than silently score as a rejection."""
 
     RESET = "reset"
@@ -46,8 +46,9 @@ class Delivery(str, Enum):
 
 @dataclass
 class Response:
-    target: str
+    witness: str
     delivery: Delivery
+    edge: str = "direct"
     status_code: int | None = None
     raw: bytes = b""
     report: dict | None = None
@@ -61,20 +62,41 @@ class Response:
 
 
 @dataclass
-class TargetEndpoint:
+class WitnessEndpoint:
+    """One observation point: a witness reached through one edge.
+
+    ``name`` is the witness; ``edge`` is what fronts it. Neither alone
+    identifies the observation -- see ``pair_id``.
+    """
+
     name: str
     host: str
     port: int
+    edge: str = "direct"
+    """The edge this endpoint is reached through. 'direct' means no
+    intermediary, which is the control."""
+
     lang: str = ""
     framework: str = ""
     parser: str = ""
-    """The body parser this target actually exercises.
+    """The body parser this witness actually exercises.
 
     This, not ``framework``, is the unit of independent evidence. Several
     frameworks share one parser -- go-gin and go-nethttp are both
     mime/multipart, node-express and node-fastify are both busboy -- so a
-    15-against-5 target split can be a 3-against-2 parser split. Reporting the
+    15-against-5 witness split can be a 3-against-2 parser split. Reporting the
     first without the second overstates every finding."""
+
+    @property
+    def pair_id(self) -> str:
+        """``edge/witness`` -- the identity of one observation point.
+
+        Everything downstream keys on this rather than on the witness name,
+        because the same parser behind two edges can answer differently and
+        collapsing them would hide exactly the effect the edge layer exists to
+        measure.
+        """
+        return f"{self.edge}/{self.name}"
 
 
 @dataclass
@@ -89,7 +111,7 @@ class TransportConfig:
 
 
 async def send_once(
-    endpoint: TargetEndpoint,
+    endpoint: WitnessEndpoint,
     payload: bytes,
     config: TransportConfig | None = None,
 ) -> Response:
@@ -99,7 +121,8 @@ async def send_once(
 
     def finish(delivery: Delivery, **kw) -> Response:
         return Response(
-            target=endpoint.name,
+            witness=endpoint.name,
+            edge=endpoint.edge,
             delivery=delivery,
             elapsed_ms=(time.perf_counter() - started) * 1000,
             **kw,
@@ -161,15 +184,19 @@ async def send_once(
 
 
 async def broadcast(
-    endpoints: list[TargetEndpoint],
+    endpoints: list[WitnessEndpoint],
     payload: bytes,
     config: TransportConfig | None = None,
 ) -> dict[str, Response]:
-    """Send the same bytes to every target concurrently.
+    """Send the same bytes to every endpoint concurrently.
 
-    Concurrency is safe here because each target is a separate process on its
-    own port with no shared state -- and it keeps a 20-target round within one
-    read timeout instead of twenty.
+    Keyed on ``pair_id`` (``edge/witness``), because the same witness reached
+    through two edges is two observations and must not collapse into one.
+
+    Concurrency is safe because each endpoint is a separate socket with no
+    shared state, and it keeps a whole round within one read timeout instead of
+    one timeout per endpoint. With several edges configured the round is the
+    cross product, so a 20-witness fleet behind 3 edges is 60 sockets.
     """
     results = await asyncio.gather(
         *(send_once(ep, payload, config) for ep in endpoints),
@@ -178,13 +205,14 @@ async def broadcast(
     out: dict[str, Response] = {}
     for ep, res in zip(endpoints, results, strict=True):
         if isinstance(res, BaseException):
-            out[ep.name] = Response(
-                target=ep.name,
+            out[ep.pair_id] = Response(
+                witness=ep.name,
+                edge=ep.edge,
                 delivery=Delivery.RESET,
                 error=f"{type(res).__name__}: {res}",
             )
         else:
-            out[ep.name] = res
+            out[ep.pair_id] = res
     return out
 
 
@@ -202,7 +230,7 @@ def _extract_report(raw: bytes) -> dict | None:
 
     Tolerant on purpose: some frameworks emit a chunked body, some add a
     trailing newline, some answer 400 with the report attached anyway. The
-    contract only requires that a JSON object with a ``target`` key appears in
+    contract only requires that a JSON object with a ``witness`` key appears in
     the body.
     """
     idx = raw.find(b"\r\n\r\n")
@@ -219,7 +247,7 @@ def _extract_report(raw: bytes) -> dict | None:
             doc = json.loads(candidate[start : end + 1])
         except (json.JSONDecodeError, UnicodeDecodeError):
             continue
-        if isinstance(doc, dict) and "target" in doc:
+        if isinstance(doc, dict) and "witness" in doc:
             return doc
     return None
 

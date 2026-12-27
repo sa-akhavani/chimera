@@ -41,7 +41,7 @@ RULE_SCHEMA: dict[str, Any] = {
         "note": {
             "type": "string",
             "description": (
-                "What ambiguity this rule targets and which implementations are "
+                "What ambiguity this rule witnesses and which implementations are "
                 "expected to disagree. Say plainly if the rule violates the cited clause."
             ),
         },

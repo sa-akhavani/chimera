@@ -1,6 +1,6 @@
 # application/xml bodies.
 #
-# The richest target of the four, for a reason that is specific to XML: there
+# The richest witness of the four, for a reason that is specific to XML: there
 # are TWO specifications for how the bytes are decoded, and they disagree.
 #
 #   RFC 3023 §3.1 -- the Content-Type charset parameter takes precedence over
@@ -153,7 +153,7 @@ rules:
     alternatives: ["<!-- c -->", "<!--  -->", "<!--- c --->"]
 
   "<pi>":
-    alternatives: ["<?target data?>", "<?target?>"]
+    alternatives: ["<?witness data?>", "<?witness?>"]
 
   "<root>":
     note: "The document element, wrapping the canary child."

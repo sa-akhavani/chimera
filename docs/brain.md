@@ -133,8 +133,8 @@ return it confirmed.
 campaign produces hundreds of thousands of verdict rows, and dumping them would
 cost a fortune and bury the signal:
 
-1. **Per-target verdict histogram** — which parsers are permissive, which strict.
-2. **Coverage gaps** — targets accepting almost nothing. This is a grammar
+1. **Per-witness verdict histogram** — which parsers are permissive, which strict.
+2. **Coverage gaps** — witnesses accepting almost nothing. This is a grammar
    failure, not a result, and it is the most common way a campaign wastes budget.
 3. **One witness per distinct signature**, with its raw bytes, control
    characters escaped so the interesting byte is visible.

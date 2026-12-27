@@ -1,0 +1,32 @@
+# Edge containers. Opt-in: these are not part of `make up`.
+#
+#   make up-edges     generate configs, build and start the edges
+#   make down-edges   stop them
+#
+# Host networking throughout, for the same reason the witnesses use it: an edge
+# must reach a witness on 127.0.0.1 and be reachable on its own listener ports,
+# and bridge networking on this machine cannot create veth pairs.
+#
+# Each edge is pinned to a specific version. An edge's behaviour is the thing
+# being measured, so "nginx" without a version is not a result -- `software`
+# and `version` in edges.yaml must match what actually runs here.
+
+name: chimera-edges
+
+services:
+  edge-nginx:
+    image: nginx:1.27-alpine
+    container_name: chimera-edge-nginx
+    network_mode: host
+    volumes:
+      - ./_edges/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    command: ["nginx", "-g", "daemon off;"]
+    restart: unless-stopped
+
+  edge-haproxy:
+    image: haproxy:3.0-alpine
+    container_name: chimera-edge-haproxy
+    network_mode: host
+    volumes:
+      - ./_edges/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    restart: unless-stopped

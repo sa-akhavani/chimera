@@ -6,11 +6,11 @@
 name: chimera-run
 packs:
   - grammars/multipart-core.yaml
-targets_file: targets/targets.yaml
+witnesses_file: witnesses/witnesses.yaml
 
 # Narrow the fleet while iterating:
-only_targets: []
-skip_targets: []
+only_witnesses: []
+skip_witnesses: []
 
 seed_start: 0
 iterations: 10000
@@ -40,7 +40,7 @@ uri: /chimera
 # honest | frozen | absent -- see docs/grammar-format.md
 length_policy: honest
 
-# lone_reject is noisy on a 20-target fleet, so it is left out by default.
+# lone_reject is noisy on a 20-witness fleet, so it is left out by default.
 reportable:
   - split_accept
   - content_disagreement

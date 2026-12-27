@@ -1,7 +1,7 @@
 # Chimera. `make help` lists everything.
 
-COMPOSE      := docker compose -f targets/compose.yaml
-COMPOSE_HOST := $(COMPOSE) -f targets/compose.host.yaml
+COMPOSE      := docker compose -f witnesses/compose.yaml
+COMPOSE_HOST := $(COMPOSE) -f witnesses/compose.host.yaml
 PROFILE      := all
 VENV         := .venv
 PY           := $(VENV)/bin/python
@@ -11,7 +11,7 @@ CHIMERA      := $(VENV)/bin/chimera
 .PHONY: help venv install test lint fmt up up-host down logs ps build build-host \
         check verify-contract fuzz brain-fetch brain-abnf clean clean-runs nuke
 
-help: ## List targets
+help: ## List make targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
 	  | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
@@ -33,9 +33,9 @@ fmt: ## Ruff format
 	$(VENV)/bin/ruff format chimera tests
 	$(VENV)/bin/ruff check --fix chimera tests
 
-# ---- target fleet ---------------------------------------------------------
+# ---- witness fleet ---------------------------------------------------------
 
-build: ## Build every target image (bridge networking)
+build: ## Build every witness image (bridge networking)
 	$(COMPOSE) --profile $(PROFILE) build
 
 build-host: ## Build with host networking (use when the bridge driver is broken)
@@ -43,13 +43,13 @@ build-host: ## Build with host networking (use when the bridge driver is broken)
 
 up: build ## Start the fleet and verify the contract
 	$(COMPOSE) --profile $(PROFILE) up -d
-	@echo "waiting for targets to bind..."
+	@echo "waiting for witnesses to bind..."
 	@sleep 6
 	@$(MAKE) --no-print-directory check
 
 up-host: build-host ## Start the fleet under host networking, then verify
 	$(COMPOSE_HOST) --profile $(PROFILE) up -d
-	@echo "waiting for targets to bind..."
+	@echo "waiting for witnesses to bind..."
 	@sleep 6
 	@$(MAKE) --no-print-directory check
 
@@ -63,8 +63,26 @@ ps: ## Fleet status
 logs: ## Tail fleet logs (S=<service> for one)
 	$(COMPOSE) --profile $(PROFILE) logs -f --tail=80 $(S)
 
-check: ## One valid request to every target; checks the contract
-	$(CHIMERA) targets check
+# ---- edges ------------------------------------------------------------------
+
+EDGES := docker compose -f witnesses/compose.edges.yaml
+
+edge-config: ## Generate edge configs from witnesses.yaml + edges.yaml
+	$(PY) scripts/gen_edge_config.py
+
+up-edges: edge-config ## Start the edge proxies (host networking)
+	$(EDGES) up -d
+	@echo "edges up. Enable them in witnesses/edges.yaml, then:"
+	@echo "  $(CHIMERA) edges check"
+
+down-edges: ## Stop the edge proxies
+	$(EDGES) down --remove-orphans
+
+edges: ## List configured edges and whether they are listening
+	$(CHIMERA) edges check
+
+check: ## One valid request to every witness; checks the contract
+	$(CHIMERA) witnesses check
 
 verify-contract: check ## Alias for check
 

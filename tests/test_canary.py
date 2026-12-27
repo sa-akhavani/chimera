@@ -2,7 +2,7 @@
 
 The campaign honoured `canary_name`/`canary_value` from the start, but five
 places in the CLI hardcoded them, so a custom canary made `replay`, `methods`,
-`minimize` and `targets check` score every target as having lost the field.
+`minimize` and `witnesses check` score every witness as having lost the field.
 Three grammar packs also wrote the canary's escaped forms out by hand, which
 silently turned a deliberate decoder test into noise under any other canary.
 """

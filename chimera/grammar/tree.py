@@ -23,6 +23,24 @@ from .spec import SYMBOL_RE, Alternative, GrammarPack
 MAX_DEPTH = 40
 
 
+def bake_early(root: InputTreeNode, ctx: PlaceholderContext) -> None:
+    """Resolve early placeholders into a subtree's terminals, in place.
+
+    Must be called on every freshly expanded subtree, not only at derivation:
+    a tree mutation regrows a subtree from the grammar, and those new terminals
+    hold template tokens exactly as the grammar wrote them. Leaving them makes
+    the campaign ship the literal bytes ``_CANARY_NAME_`` to 20 servers.
+
+    ``unresolved()`` does not catch that, by design -- it flags tokens it does
+    *not* recognise, to find typos like ``_CONTENT_LEN_``. A correctly spelled
+    ``_CANARY_NAME_`` is known, so it passes silently. The regression test for
+    this asserts on the literal bytes instead.
+    """
+    for node in root.walk():
+        if node.is_terminal and node.value:
+            node.value = substitute_early(node.value, ctx)
+
+
 class DerivationError(RuntimeError):
     pass
 
@@ -66,9 +84,7 @@ class InputTree:
         # With the substitution done here, the same mutation turns
         # `chimeraBOUNDARY` into `chimeraBOUNDAR`, which is exactly the
         # delimiter-edge input the campaign is looking for.
-        for node in root.walk():
-            if node.is_terminal and node.value:
-                node.value = substitute_early(node.value, ctx)
+        bake_early(root, ctx)
 
         tree = cls(pack=pack, seed=seed, root=root, ctx=ctx)
         tree.frozen_body_length = len(tree._body_before_mutation())

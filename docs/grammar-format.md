@@ -87,7 +87,7 @@ mass is split evenly among the unannotated ones — so
 | Placeholder | Resolved | Value |
 |---|---|---|
 | `_HOST_` | early | Host header value |
-| `_URI_` | early | request target |
+| `_URI_` | early | request witness |
 | `_REQUEST_ID_` | early | per-request correlation id (echoed as `X-Chimera-Id`) |
 | `_BOUNDARY_` | early | canonical multipart boundary token |
 | `_CANARY_NAME_` | early | the field name the oracle looks for |

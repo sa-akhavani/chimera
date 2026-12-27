@@ -15,20 +15,32 @@ from dataclasses import asdict, dataclass, field
 
 import yaml
 
+from .edges import EdgeFleet, load_edges
 from .grammar.placeholders import LengthPolicy
 from .oracle.compare import DEFAULT_REPORTABLE, FindingClass
-from .transport.raw import TargetEndpoint, TransportConfig
+from .transport.raw import TransportConfig, WitnessEndpoint
 
-DEFAULT_TARGETS_FILE = "targets/targets.yaml"
+DEFAULT_WITNESSES_FILE = "witnesses/witnesses.yaml"
+DEFAULT_EDGES_FILE = "witnesses/edges.yaml"
 
 
 @dataclass
 class CampaignConfig:
     name: str = "chimera-run"
     packs: list[str] = field(default_factory=lambda: ["grammars/multipart-core.yaml"])
-    targets_file: str = DEFAULT_TARGETS_FILE
-    only_targets: list[str] = field(default_factory=list)
-    skip_targets: list[str] = field(default_factory=list)
+    witnesses_file: str = DEFAULT_WITNESSES_FILE
+    only_witnesses: list[str] = field(default_factory=list)
+    skip_witnesses: list[str] = field(default_factory=list)
+
+    edges_file: str = DEFAULT_EDGES_FILE
+    """Edge manifest. A missing file means the control edge alone, which is a
+    valid campaign: it asks only about parsers."""
+
+    only_edges: list[str] = field(default_factory=list)
+    reference_edge: str = ""
+    """Edge that others are compared against when deciding whether an edge
+    changed a parser's answer. Empty means the control edge if configured,
+    otherwise the first alphabetically."""
 
     seed_start: int = 0
     iterations: int = 1000
@@ -133,32 +145,54 @@ class CampaignConfig:
         return asdict(self)
 
 
-def load_targets(
+def load_witnesses(
     path: str | pathlib.Path,
     only: list[str] | None = None,
     skip: list[str] | None = None,
-) -> list[TargetEndpoint]:
-    """Read the target fleet description."""
+    edges: str | pathlib.Path | EdgeFleet | None = None,
+    only_edges: list[str] | None = None,
+) -> list[WitnessEndpoint]:
+    """Read the fleet as the cross product of witnesses and edges.
+
+    With no edge manifest this returns one endpoint per witness on the control
+    edge, which is what the fleet was before edges existed. With edges
+    configured it returns one endpoint per ``(edge, witness)`` pair, because
+    that pair -- not the witness -- is the observation point.
+
+    Every pair is addressed by its own ``host:port``, so each receives
+    byte-identical input; see ``chimera.edges``.
+    """
     doc = yaml.safe_load(pathlib.Path(path).read_text()) or {}
-    endpoints: list[TargetEndpoint] = []
-    for entry in doc.get("targets") or []:
+
+    fleet = edges if isinstance(edges, EdgeFleet) else load_edges(edges)
+    active = [e for e in fleet.enabled() if not only_edges or e.name in only_edges]
+    if not active:
+        raise ValueError(
+            f"no edges selected (configured: {[e.name for e in fleet.edges]})"
+        )
+
+    endpoints: list[WitnessEndpoint] = []
+    for entry in doc.get("witnesses") or []:
         name = entry["name"]
         if only and name not in only:
             continue
         if skip and name in skip:
             continue
-        endpoints.append(
-            TargetEndpoint(
-                name=name,
-                host=entry.get("host", "127.0.0.1"),
-                port=int(entry["port"]),
-                lang=entry.get("lang", ""),
-                framework=entry.get("framework", ""),
-                parser=entry.get("parser", ""),
+        witness_port = int(entry["port"])
+        for edge in active:
+            endpoints.append(
+                WitnessEndpoint(
+                    name=name,
+                    host=edge.host if not edge.is_direct else entry.get("host", "127.0.0.1"),
+                    port=fleet.port_for(edge, witness_port),
+                    edge=edge.name,
+                    lang=entry.get("lang", ""),
+                    framework=entry.get("framework", ""),
+                    parser=entry.get("parser", ""),
+                )
             )
-        )
     if not endpoints:
-        raise ValueError(f"no targets selected from {path}")
+        raise ValueError(f"no witnesses selected from {path}")
     return endpoints
 
 
@@ -172,7 +206,7 @@ def load_targets(
 #
 # Getting this wrong is quiet rather than loud: the probe emits malformed
 # bodies, most parsers reject them, and the coverage table shows "xml: 5/20" --
-# which reads exactly like fourteen targets lacking an XML parser. So it is
+# which reads exactly like fourteen witnesses lacking an XML parser. So it is
 # checked and explained instead of discovered.
 # ---------------------------------------------------------------------------
 

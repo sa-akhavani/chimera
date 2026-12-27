@@ -1,0 +1,156 @@
+# The witness fleet.
+#
+# `parser` is the unit of comparison, not `framework`. Several frameworks share
+# a parser (go-gin and go-echo both end up in mime/multipart), so a split
+# between two witnesses with the same parser is a framework-glue finding, while a
+# split across parsers is a parser finding. The oracle does not distinguish
+# them; a human reading the report must, and this field is how.
+
+witnesses:
+  # ---- Python (5) ----
+  - name: py-flask
+    port: 10001
+    host: 127.0.0.1
+    lang: python
+    framework: flask
+    parser: werkzeug.formparser
+
+  - name: py-django
+    port: 10002
+    host: 127.0.0.1
+    lang: python
+    framework: django
+    parser: django.http.multipartparser
+
+  - name: py-fastapi
+    port: 10003
+    host: 127.0.0.1
+    lang: python
+    framework: fastapi
+    parser: python-multipart
+
+  - name: py-aiohttp
+    port: 10004
+    host: 127.0.0.1
+    lang: python
+    framework: aiohttp
+    parser: aiohttp.multipart
+
+  - name: py-tornado
+    port: 10005
+    host: 127.0.0.1
+    lang: python
+    framework: tornado
+    parser: tornado.httputil
+
+  # ---- Node (4) ----
+  - name: node-express
+    port: 10006
+    host: 127.0.0.1
+    lang: node
+    framework: express
+    parser: busboy+body-parser
+
+  - name: node-fastify
+    port: 10007
+    host: 127.0.0.1
+    lang: node
+    framework: fastify
+    parser: busboy
+
+  - name: node-koa
+    port: 10008
+    host: 127.0.0.1
+    lang: node
+    framework: koa
+    parser: formidable
+
+  - name: node-hapi
+    port: 10009
+    host: 127.0.0.1
+    lang: node
+    framework: hapi
+    parser: pez
+
+  # ---- Go (3) ----
+  - name: go-nethttp
+    port: 10010
+    host: 127.0.0.1
+    lang: go
+    framework: net/http
+    parser: mime/multipart
+
+  - name: go-gin
+    port: 10011
+    host: 127.0.0.1
+    lang: go
+    framework: gin
+    parser: mime/multipart
+
+  - name: go-fiber
+    port: 10012
+    host: 127.0.0.1
+    lang: go
+    framework: fiber
+    parser: fasthttp
+
+  # ---- Rust (2) ----
+  - name: rust-actix
+    port: 10013
+    host: 127.0.0.1
+    lang: rust
+    framework: actix-web
+    parser: actix-multipart
+
+  - name: rust-axum
+    port: 10014
+    host: 127.0.0.1
+    lang: rust
+    framework: axum
+    parser: multer
+
+  # ---- Java (2) ----
+  - name: java-spring
+    port: 10015
+    host: 127.0.0.1
+    lang: java
+    framework: spring-boot
+    parser: tomcat-fileupload
+
+  - name: java-vertx
+    port: 10016
+    host: 127.0.0.1
+    lang: java
+    framework: vertx
+    parser: netty-HttpPostRequestDecoder
+
+  # ---- Ruby (2) ----
+  - name: ruby-sinatra
+    port: 10017
+    host: 127.0.0.1
+    lang: ruby
+    framework: sinatra
+    parser: rack-multipart
+
+  - name: ruby-rails
+    port: 10018
+    host: 127.0.0.1
+    lang: ruby
+    framework: rails
+    parser: actiondispatch
+
+  # ---- PHP (1) ----
+  - name: php-native
+    port: 10019
+    host: 127.0.0.1
+    lang: php
+    framework: php-builtin
+    parser: php-src-rfc1867
+
+  # ---- .NET (1) ----
+  - name: dotnet-aspnet
+    port: 10020
+    host: 127.0.0.1
+    lang: dotnet
+    framework: aspnetcore
+    parser: kestrel-MultipartReader

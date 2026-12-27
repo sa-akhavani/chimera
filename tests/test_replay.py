@@ -50,7 +50,7 @@ def test_mutation_is_independent_of_call_order(pack):
     tree = InputTree.derive(pack, 5, PlaceholderContext(request_id="5"))
     mutator = Mutator(pack)
 
-    direct, _ = mutator.mutate(tree, count=1, key="root|target")
+    direct, _ = mutator.mutate(tree, count=1, key="root|witness")
 
     # Churn the shared RNG and some unrelated keys first.
     mutator.rng = random.Random(999)
@@ -58,7 +58,7 @@ def test_mutation_is_independent_of_call_order(pack):
         mutator.mutate(tree, count=3, key=f"root|noise{i}")
     mutator.mutate(tree, count=2)
 
-    after, _ = mutator.mutate(tree, count=1, key="root|target")
+    after, _ = mutator.mutate(tree, count=1, key="root|witness")
     assert direct.render() == after.render()
 
 
@@ -84,7 +84,7 @@ def test_rebuild_reproduces_a_descended_input_exactly(pack, tmp_path):
     from chimera.campaign import Campaign
     from chimera.config import CampaignConfig
     from chimera.store import Store
-    from chimera.transport import TargetEndpoint
+    from chimera.transport import WitnessEndpoint
 
     config = CampaignConfig(
         name="rebuild-test",
@@ -98,7 +98,7 @@ def test_rebuild_reproduces_a_descended_input_exactly(pack, tmp_path):
     campaign = Campaign(
         config,
         pack=pack,
-        endpoints=[TargetEndpoint(name="x", host="127.0.0.1", port=1)],
+        endpoints=[WitnessEndpoint(name="x", host="127.0.0.1", port=1)],
         store=Store.open(tmp_path / "t.sqlite"),
     )
 
@@ -133,7 +133,7 @@ def test_rebuild_survives_a_forced_count(pack, tmp_path):
     from chimera.campaign import Campaign
     from chimera.config import CampaignConfig
     from chimera.store import Store
-    from chimera.transport import TargetEndpoint
+    from chimera.transport import WitnessEndpoint
 
     config = CampaignConfig(
         name="forced", packs=[PACK], iterations=0, seed_start=7,
@@ -141,7 +141,7 @@ def test_rebuild_survives_a_forced_count(pack, tmp_path):
     )
     campaign = Campaign(
         config, pack=pack,
-        endpoints=[TargetEndpoint(name="x", host="127.0.0.1", port=1)],
+        endpoints=[WitnessEndpoint(name="x", host="127.0.0.1", port=1)],
         store=Store.open(tmp_path / "t.sqlite"),
     )
 

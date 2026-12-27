@@ -1,6 +1,6 @@
 """Stability classification and the minimizer's reduction logic.
 
-Both are exercised against a fake fleet rather than real targets: the point is
+Both are exercised against a fake fleet rather than real witnesses: the point is
 the decision logic, and a test that needs twenty containers up is a test nobody
 runs.
 """

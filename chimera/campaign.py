@@ -14,13 +14,62 @@ import asyncio
 import random
 from dataclasses import dataclass, field
 
-from .config import CampaignConfig, load_targets
+from .config import CampaignConfig, load_witnesses
+from .edges import load_edges
 from .grammar import GrammarPack, InputTree, Mutator, PlaceholderContext, load_packs
 from .grammar.tree import DerivationError
 from .lineage import LineageLedger, NodeStatus
-from .oracle import analyse, judge, retest, stability_note
+from .oracle import (
+    analyse_fleet,
+    judge,
+    planted_canary,
+    retest,
+    stability_note,
+)
 from .store import Store
-from .transport import TargetEndpoint, broadcast
+from .transport import WitnessEndpoint, broadcast
+
+
+def _fleet_view(fleet_diff):
+    """The differential a single-edge campaign would have produced.
+
+    One edge: return that edge's own ``Differential`` untouched, so a campaign
+    with no edges configured behaves exactly as before -- same classes, same
+    signatures, comparable with every run recorded so far.
+
+    Several edges: there is no single parser differential to return, because
+    each edge ran its own experiment. The fleet result stands in, carrying the
+    fleet signature and the fleet class.
+    """
+    from .oracle.compare import Differential
+
+    if len(fleet_diff.per_edge) == 1:
+        return next(iter(fleet_diff.per_edge.values()))
+
+    merged: dict[str, list[str]] = {}
+    verdicts: dict[str, object] = {}
+    for edge, diff in sorted(fleet_diff.per_edge.items()):
+        for key, members in diff.clusters.items():
+            merged[f"{edge}|{key}"] = [f"{edge}/{m}" for m in members]
+        for witness, verdict in diff.verdicts.items():
+            verdicts[f"{edge}/{witness}"] = verdict
+
+    # Independence across a multi-edge fleet is a property of the
+    # (edge software, parser) combination, not of either alone: werkzeug behind
+    # nginx and werkzeug behind haproxy are two observations, while werkzeug
+    # behind two identically built nginx instances is one.
+    parsers = {
+        pair.pair_id: f"{fleet_diff.edge_software.get(pair.edge, pair.edge)}+{pair.parser or pair.witness}"
+        for pair in fleet_diff.pair_classes.values()
+    }
+    return Differential(
+        finding_class=fleet_diff.finding_class(),
+        signature=fleet_diff.signature,
+        verdicts=verdicts,
+        clusters=merged,
+        notes=list(fleet_diff.notes),
+        parsers=parsers,
+    )
 
 
 @dataclass
@@ -65,7 +114,7 @@ class Campaign:
         self,
         config: CampaignConfig,
         pack: GrammarPack | None = None,
-        endpoints: list[TargetEndpoint] | None = None,
+        endpoints: list[WitnessEndpoint] | None = None,
         store: Store | None = None,
     ) -> None:
         self.config = config
@@ -76,16 +125,24 @@ class Campaign:
                 "grammar pack is not valid:\n  " + "\n  ".join(problems)
             )
 
-        self.endpoints = endpoints or load_targets(
-            config.targets_file, config.only_targets, config.skip_targets
+        self.edge_fleet = load_edges(config.edges_file)
+        self.endpoints = endpoints or load_witnesses(
+            config.witnesses_file,
+            config.only_witnesses,
+            config.skip_witnesses,
+            edges=self.edge_fleet,
+            only_edges=config.only_edges or None,
         )
         self.store = store or Store.open(config.db_path())
         self.ledger = LineageLedger(dedup_shapes=config.dedup_shapes)
         self.rng = random.Random(config.seed_start)
         self.mutator = Mutator(self.pack, self.rng)
         self.result = CampaignResult()
-        # target -> parser, for the oracle's independence correction.
+        # witness -> parser, for the oracle's independence correction. Keyed on
+        # the witness, not the pair: the parser is a property of the witness and
+        # is the same behind every edge.
         self.parsers = {ep.name: ep.parser for ep in self.endpoints if ep.parser}
+        self.edges = sorted({ep.edge for ep in self.endpoints})
 
         self._preflight()
 
@@ -268,6 +325,7 @@ class Campaign:
                 self.store.add_input(
                     node.input_id, parent_id, tree.seed, node.generation,
                     node.shape_digest, tree.byte_digest(), ops, node.status.value,
+                    mutation_count=mut_count,
                 )
                 continue
 
@@ -275,17 +333,39 @@ class Campaign:
             self.result.delivered += 1
             consecutive_pruned = 0
 
+            # Resolve the canary's on-the-wire form once per input, not once
+            # per witness: see `planted_canary`.
+            planted = planted_canary(
+                payload, self.config.canary_name, self.config.canary_value
+            )
             verdicts = {
-                name: judge(resp, self.config.canary_name, self.config.canary_value)
+                name: judge(
+                    resp, self.config.canary_name, self.config.canary_value, planted
+                )
                 for name, resp in responses.items()
             }
-            diff = analyse(verdicts, reportable=reportable, parsers=self.parsers)
+            fleet_diff = analyse_fleet(
+                verdicts,
+                reportable=reportable,
+                parsers=self.parsers,
+                fleet=self.edge_fleet,
+                reference=self.config.reference_edge or None,
+            )
+            # With one edge configured the fleet result is that edge's result,
+            # so single-edge campaigns keep their existing signatures and
+            # classes exactly. Only a multi-edge run gets a fleet signature.
+            diff = _fleet_view(fleet_diff)
 
             self.store.add_input(
                 node.input_id, parent_id, tree.seed, node.generation,
                 node.shape_digest, tree.byte_digest(), ops, node.status.value,
+                mutation_count=mut_count,
             )
             self.store.add_verdicts(node.input_id, verdicts)
+            # Written for every delivered input, findings included or not: "edge
+            # B was quiet where edge A split" is only readable if the quiet edge
+            # was recorded too.
+            self.store.add_fleet_result(node.input_id, fleet_diff)
 
             stability_label = None
             if diff.is_finding:
@@ -304,6 +384,19 @@ class Campaign:
                         transport=transport,
                         reportable=reportable,
                         parsers=self.parsers,
+                        planted=planted,
+                        # The re-test must compute the signature the same way
+                        # this iteration did, or a fleet finding can never
+                        # reproduce itself.
+                        analyser=lambda v: _fleet_view(
+                            analyse_fleet(
+                                v,
+                                reportable=reportable,
+                                parsers=self.parsers,
+                                fleet=self.edge_fleet,
+                                reference=self.config.reference_edge or None,
+                            )
+                        ),
                     )
                     stability = result.label()
                     stability_label = stability
@@ -339,7 +432,7 @@ class Campaign:
                     signature=diff.signature,
                     finding_class=diff.finding_class.value,
                     first_input=cluster.first_input_id,
-                    witnesses=cluster.witness_count,
+                    occurrences=cluster.occurrence_count,
                     clusters=diff.clusters,
                     notes=diff.notes,
                     stability=stability,

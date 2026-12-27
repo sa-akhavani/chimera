@@ -1,7 +1,7 @@
 """Re-testing a finding before believing it.
 
 A single observation is not a result. The fleet run that first exercised all 20
-targets reported `java-vertx` hanging past a 5-second read timeout -- which
+witnesses reported `java-vertx` hanging past a 5-second read timeout -- which
 could be a parser waiting for bytes that will not come, or could be a JVM
 pausing for GC while 19 other containers competed for the same cores. Those are
 very different claims and one observation cannot tell them apart.
@@ -20,9 +20,10 @@ fraction of a campaign -- 19 of 400 inputs in the run this was built for.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..transport import TargetEndpoint, TransportConfig, broadcast
+from ..transport import TransportConfig, WitnessEndpoint, broadcast
 from .compare import DEFAULT_REPORTABLE, FindingClass, analyse
 from .verdict import judge
 
@@ -67,7 +68,7 @@ class StabilityResult:
 
 
 async def retest(
-    endpoints: list[TargetEndpoint],
+    endpoints: list[WitnessEndpoint],
     payload: bytes,
     expected_signature: str,
     canary_name: str,
@@ -77,6 +78,8 @@ async def retest(
     reportable: tuple[FindingClass, ...] = DEFAULT_REPORTABLE,
     parsers: dict[str, str] | None = None,
     settle: float = 0.05,
+    planted: tuple[str, str] | None = None,
+    analyser: Callable[[dict], object] | None = None,
 ) -> StabilityResult:
     """Re-send ``payload`` and count how often the same signature comes back.
 
@@ -84,6 +87,13 @@ async def retest(
     transient caused a spurious finding -- a GC pause, a cold connection pool --
     and would confirm it. A short gap is what makes the re-test independent
     enough to be worth running.
+
+    ``analyser`` must compute the signature **exactly as the caller did**. The
+    default is the single-edge path. A campaign running several edges passes a
+    closure over ``analyse_fleet``: otherwise the re-test recomputes a
+    single-edge signature, finds it never equals the fleet signature it was
+    asked to confirm, and reports every finding as spurious -- which is what
+    happened the first time this ran against three edges.
     """
     result = StabilityResult(attempts=attempts, matches=0)
 
@@ -92,10 +102,13 @@ async def retest(
             await asyncio.sleep(settle)
         responses = await broadcast(endpoints, payload, transport)
         verdicts = {
-            name: judge(response, canary_name, canary_value)
+            name: judge(response, canary_name, canary_value, planted)
             for name, response in responses.items()
         }
-        diff = analyse(verdicts, reportable=reportable, parsers=parsers)
+        if analyser is not None:
+            diff = analyser(verdicts)
+        else:
+            diff = analyse(verdicts, reportable=reportable, parsers=parsers)
         result.signatures.append(diff.signature)
         result.classes.append(diff.finding_class.value)
         if diff.signature == expected_signature:
@@ -116,7 +129,7 @@ def stability_note(result: StabilityResult, expected_signature: str) -> str:
     if result.is_spurious:
         detail += (
             " -- never reproduced, so this is load or timing rather than a "
-            "parser behaviour unless the targets were under contention"
+            "parser behaviour unless the witnesses were under contention"
         )
     else:
         detail += (

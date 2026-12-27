@@ -9,10 +9,12 @@ is a disagreement — and the most valuable kind is two frameworks that both
 accept the request and report different content, because nothing errors anywhere
 and two components of one system hold different data.
 
-It is a descendant of [T-Reqs][treqs] (Jabiyev et al., CCS 2021) and keeps its
-grammar format byte-compatible, so published T-Reqs grammars and seeds still
-run. What is new is the target of comparison (body parsers, not proxy chains),
-the oracle, and a search strategy that stops re-finding the same bug.
+Chimera's own contributions are the unit of comparison (body parsers, reached
+through configurable edge deployments), the oracle, and a search strategy that
+stops re-finding the same bug. Its grammar loader also accepts the config
+format used by [T-Reqs][treqs] (Jabiyev et al., CCS 2021), so grammars and
+seeds written for that format can be run here unchanged — interoperability
+with prior work, so results can be compared on identical inputs.
 
 [treqs]: https://github.com/bahruzjabiyev/t-reqs
 
@@ -20,7 +22,7 @@ the oracle, and a search strategy that stops re-finding the same bug.
 
 ```bash
 make install            # venv + editable install
-make up                 # build and start all 20 targets, then verify the contract
+make up                 # build and start all 20 witnesses, then verify the contract
 make fuzz N=5000        # run a campaign
 chimera report runs/chimera-run.sqlite
 ```
@@ -36,25 +38,26 @@ usually means the running kernel's modules were removed by an update — check
 | Part | Where | What it does |
 |---|---|---|
 | **1. RFC brain** | `chimera/brain` | Reads 70 RFCs (36 current, 34 superseded), extracts ABNF mechanically, hunts underspecified clauses, emits validated grammar packs. |
-| **2. Fuzzer** | `chimera/grammar` | T-Reqs-compatible derivation and mutation, byte-exact and seed-reproducible. |
-| **3. Target fleet** | `targets/` | 20 echo servers, 8 languages, 18 distinct body parsers, one response contract. |
-| **4. Oracle** | `chimera/oracle` | Per-target verdicts, six differential classes, behavioural signatures, parser-independence correction, stability re-testing, delta-debugging. |
+| **2. Fuzzer** | `chimera/grammar` | Grammar derivation and mutation, byte-exact and seed-reproducible. |
+| **3. Witness fleet** | `witnesses/` | 20 echo servers, 8 languages, 19 distinct body parsers, one response contract. Reachable through configurable **edges** (reverse proxies, load balancers), so an observation is an `(edge, witness)` pair. |
+| **4. Oracle** | `chimera/oracle` | Per-witness verdicts, six differential classes, behavioural signatures, parser-independence correction, stability re-testing, delta-debugging. |
 | **5. Method interchange** | `chimera/methods` | Replays identical bytes across every method, registered and malformed. |
+| **5b. Content-Type interchange** | `chimera/mediatype` | Holds the body, varies what it claims to be. Declared types rendered from the packs' own rules, each with its RFC citation. |
 
 Plus `chimera/lineage`, which implements the plan's dedup rule: **a mutation that
 yields a finding is never mutated on top of.**
 
 ## Why that rule matters
 
-Stock T-Reqs draws a seed, mutates, sends, repeats. If a mutation finds a real
-split — say a bare CR inside a multipart boundary — every further mutation on
-top of it inherits the bare CR and reproduces the same split. The campaign
-spends its remaining budget re-finding one bug.
+A grammar fuzzer that simply draws a seed, mutates, sends and repeats will
+sink its budget into one bug. If a mutation finds a real split — say a bare CR
+inside a multipart boundary — every further mutation on top of it inherits the
+bare CR and reproduces the same split.
 
 Chimera closes a node once it yields a finding: kept as evidence, never a parent
 again. Exploration flows toward structures whose behaviour is still unknown.
 Shape-coverage dedup and signature clustering layer on top, which is what turns
-"4,000 findings" into "6 bugs". The run summary prints `witnesses per distinct
+"4,000 findings" into "6 bugs". The run summary prints `occurrences per distinct
 finding`; near 1.0 means the rule is working, a large number means it is not and
 the headline count should not be trusted.
 
@@ -62,11 +65,11 @@ the headline count should not be trusted.
 
 ## The fleet
 
-All 20 targets parse **all four body types** — multipart, form-urlencoded, JSON
+All 20 witnesses parse **all four body types** — multipart, form-urlencoded, JSON
 and XML — and declare their parser *per content type*, so the oracle can see that
-five Python targets are five parsers on multipart and one on XML.
+five Python witnesses are five parsers on multipart and one on XML.
 
-| Language | Targets | Parsers (multipart) |
+| Language | Witnesses | Parsers (multipart) |
 |---|---|---|
 | Python | flask, django, fastapi, aiohttp, tornado | werkzeug, django multipartparser, python-multipart, aiohttp.multipart, tornado.httputil |
 | Node | express, fastify, koa, hapi | busboy (×2), formidable, pez |
@@ -83,7 +86,7 @@ parses in C inside the SAPI before user code runs, so it rarely reports a parse
 error at all — a split where everything else rejects and PHP accepts is the
 expected shape of a PHP finding.
 
-Every target obeys one contract (`targets/_contract/README.md`). The two
+Every witness obeys one contract (`witnesses/_contract/README.md`). The two
 invariants that matter most: **always answer 200 with a report**, so a parser
 refusal is distinguishable from the request never arriving; and **field order is
 the parser's order**, because the success criterion is about the *first* field.
@@ -91,7 +94,7 @@ the parser's order**, because the success criterion is about the *first* field.
 ## Commands
 
 ```bash
-chimera targets check                      # fleet health + contract conformance
+chimera witnesses check                      # fleet health + contract conformance
 chimera grammar lint <pack>...             # validate without sending
 chimera grammar sample <pack> -n 5 --mutate 2
 chimera fuzz -c campaign.yaml
@@ -103,7 +106,7 @@ chimera brain fetch | abnf | synthesize | refine
 
 ## Example finding
 
-From a 400-iteration run against all 20 targets — one request, **five distinct
+From a 400-iteration run against all 20 witnesses — one request, **five distinct
 interpretations**:
 
 ```
@@ -133,7 +136,7 @@ continuation line.
 | 11 others | rejected outright |
 
 A separate input in the same run made `java-vertx` **hang** past the 5s read
-timeout while 19 other targets answered — recorded as a `liveness` finding, not
+timeout while 19 other witnesses answered — recorded as a `liveness` finding, not
 a parse rejection.
 
 Both reproduce deterministically under `chimera replay`. Neither has been
@@ -153,7 +156,7 @@ canary_value: value_beta
 
 Every downstream command reads it back from the run database rather than
 assuming a default, so `replay`, `methods` and `minimize` score against the same
-field the campaign planted. `chimera targets check --canary-name X
+field the campaign planted. `chimera witnesses check --canary-name X
 --canary-value Y` probes the fleet with a different one.
 
 Grammars never write the canary out literally — they use `_CANARY_NAME_` and
@@ -167,19 +170,25 @@ One constraint, checked and explained rather than discovered: the canary is a
 field **name** in four different grammars, and they do not accept the same
 names. `user[email]` is not a legal XML element name, so
 `canary_format_problems()` says so instead of letting the coverage table read
-"xml: 5/20" as if fourteen targets lacked XML support.
+"xml: 5/20" as if fourteen witnesses lacked XML support.
 
 ## Docs
 
 - [`docs/methodology.md`](docs/methodology.md) — **start here**: the question, the
   full pipeline diagram, a trace of one input's life, every part in detail,
   threats to validity
+- [`docs/walkthrough.md`](docs/walkthrough.md) — the five parts in plain terms,
+  then one real input traced from derivation to recorded finding
 - [`docs/architecture.md`](docs/architecture.md) — the loop, and why each boundary is where it is
+- [`docs/edges.md`](docs/edges.md) — deployments in front of the witnesses; why
+  an observation is an `(edge, witness)` pair
 - [`docs/oracle.md`](docs/oracle.md) — verdicts, differential classes, the pruning rule
 - [`docs/grammar-format.md`](docs/grammar-format.md) — both grammar formats, placeholders, mutation policy
 - [`docs/brain.md`](docs/brain.md) — RFC ingestion, validation, cost, feedback
-- [`docs/adding-targets.md`](docs/adding-targets.md) — the contract, and what to add next
-- [`targets/_contract/README.md`](targets/_contract/README.md) — the target contract invariants
+- [`docs/adding-witnesses.md`](docs/adding-witnesses.md) — the contract, and what to add next
+- [`docs/first-brain-call.md`](docs/first-brain-call.md) — runbook for the first paid
+  synthesis call: **not yet done**, and the brain is unverified until it is
+- [`witnesses/_contract/README.md`](witnesses/_contract/README.md) — the witness contract invariants
 
 ## Why the corpus includes obsolete specifications
 
@@ -207,8 +216,8 @@ built to reach exactly that.
 
 Verified end to end on real traffic.
 
-- **All 20 target images build; 20/20 parse all 4 body types.**
-  `chimera targets check --strict` probes every target with one unambiguously
+- **All 20 witness images build; 20/20 parse all 4 body types.**
+  `chimera witnesses check --strict` probes every witness with one unambiguously
   valid request of each type and insists the canary comes back.
 - A 300-iteration campaign across multipart + XML produced 29 findings, every
   one re-tested 3/3 stable, with parser-independence notes attached.
@@ -224,12 +233,12 @@ Verified end to end on real traffic.
 The contract gate and the oracle together caught a long list of harness bugs
 that would otherwise have been published as findings:
 
-- Three targets read the raw body *before* the framework's parser ran,
+- Three witnesses read the raw body *before* the framework's parser ran,
   consuming the stream — so the parser reported "could not find starting
   boundary" for every input, indistinguishable from a very strict parser.
-- Both Rust targets ignored `PORT` and collided on 8080 under host networking.
+- Both Rust witnesses ignored `PORT` and collided on 8080 under host networking.
 - `quick-xml` reports CDATA as a distinct event; my helper only accumulated
-  text, so both Rust targets returned an empty value for any CDATA content
+  text, so both Rust witnesses returned an empty value for any CDATA content
   while 18 others returned it. The oracle correctly flagged a *content
   disagreement* — and it was mine, not the parsers'.
 - Ruby 3.3 dropped REXML from its default gems, and `LoadError` is a

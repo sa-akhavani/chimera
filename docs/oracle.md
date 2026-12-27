@@ -6,10 +6,10 @@ From the project plan: *if the framework is able to parse the first field and
 value from the fuzzer, that is a successful case for our oracle.*
 
 Mechanically: every grammar plants a canary field, `chimera_f1=chimera_v1`, and
-each target reports what its parser produced. A target's verdict is a judgement
+each witness reports what its parser produced. A witness's verdict is a judgement
 about what happened to that canary.
 
-## Per-target verdicts
+## Per-witness verdicts
 
 | Verdict | Meaning |
 |---|---|
@@ -38,7 +38,7 @@ One request produces 20 verdicts. The vector is classified:
 | `content_disagreement` | Two or more accept, and disagree about the first field | **Highest value.** Nothing errors anywhere; two components of one system hold different data. |
 | `split_accept` | Some recover the canary, others reject outright | The classic parser differential: one tier of a stack would pass this through, the next would not. |
 | `lone_accept` | Exactly one accepts | A permissive outlier. |
-| `lone_reject` | Exactly one rejects | A strict outlier. Noisy on a 20-target fleet, so **opt-in** — but it is also how you find the one parser that is right. |
+| `lone_reject` | Exactly one rejects | A strict outlier. Noisy on a 20-witness fleet, so **opt-in** — but it is also how you find the one parser that is right. |
 | `liveness` | Something hung | Possible DoS surface. Always separated from a parse rejection. |
 | `none` | Everything usable agreed | Not interesting. |
 
@@ -50,11 +50,36 @@ first of all a content disagreement.
 ## Signatures
 
 A finding's identity is its **behavioural signature**: a hash of the sorted
-`(target, verdict, observed-first-field)` tuples. Two different mutations that
-produce the same split collapse to one signature with two witnesses.
+`(witness, verdict, canonicalised-first-field)` tuples. Two different mutations
+that produce the same split collapse to one signature with two occurrences.
 
 This is what turns "4,000 findings" into "6 bugs". The headline number in a
 campaign summary is `distinct=`, not `findings=`.
+
+### Why the field is canonicalised first
+
+The canary shares a grammar node with the delimiters the mutator aims at, so a
+campaign routinely sends `name="himera_f1"` where it planted `chimera_f1`. Every
+witness then reports the dented name, and if those bytes go into the signature,
+one root cause mints a fresh "distinct finding" for each way the canary happened
+to get dented. Measured on the real fleet: six signatures, one identical 14/20
+split.
+
+So `planted_canary()` resolves the canary's on-the-wire form **once, from the
+payload**, and each witness's answer is then matched against it exactly. Doing
+the fuzzy match per witness instead would also merge a parser that truncates the
+field name by one byte with one that does not — and that is a finding, not
+noise.
+
+Two things deliberately keep their own signature:
+
+* **An intact canary.** `accept_canary` and `accept_renamed` are different
+  verdicts, so a split witnessed with a pristine canary is stronger evidence and
+  is recorded separately.
+* **A parser that mangles differently from the others.** When the planted name
+  is `chimera _f1`, `php-native` reports `chimera__f1` — PHP rewrites spaces in
+  field names to underscores. Nineteen witnesses canonicalise to the token and
+  PHP does not, which is exactly the disagreement worth keeping.
 
 ## The pruning rule
 
@@ -63,10 +88,10 @@ mutating on top of that, to avoid duplicate structures.*
 
 ### What it fixes
 
-Stock T-Reqs draws a seed, mutates, sends, repeats. Suppose a mutation inserts a
-bare CR into a multipart boundary and that produces a real split. Every further
-mutation layered on top of that input still contains the bare CR, so it
-reproduces the same split. The campaign then spends the rest of its budget
+A grammar fuzzer that draws a seed, mutates, sends and repeats has no way to
+stop. Suppose a mutation inserts a bare CR into a multipart boundary and that
+produces a real split. Every further mutation layered on top of that input
+still contains the bare CR, so it reproduces the same split. The campaign then spends the rest of its budget
 re-finding one bug, and the report is thousands of witnesses to a handful of
 root causes.
 
@@ -97,7 +122,7 @@ Two guards layer on top:
 
 ### Reading the numbers
 
-`witnesses per distinct finding` is printed at the end of a run. 1.0 means every
+`occurrences per distinct finding` is printed at the end of a run. 1.0 means every
 finding was a distinct behaviour. A large number means pruning is not biting and
 the headline count should not be trusted — check it before believing a run.
 
@@ -114,17 +139,17 @@ correct behaviour — it is the campaign reporting that the grammar is mined out
 which is precisely the signal the brain's refinement step consumes. For a long
 campaign, grow the grammar or set `dedup_shapes: false`.
 
-## Independence: parsers, not targets
+## Independence: parsers, not witnesses
 
-Twenty targets are not twenty independent witnesses. `go-gin` and `go-nethttp`
+Twenty witnesses are not twenty independent witnesses. `go-gin` and `go-nethttp`
 are both `mime/multipart`; `node-express` and `node-fastify` are both busboy.
 A split reported as `accept=15 reject=5` can be a 3-against-2 split once shared
 parsers are collapsed.
 
-Every target declares its parser in `targets/targets.yaml`, and the field is
+Every witness declares its parser in `witnesses/witnesses.yaml`, and the field is
 per-content-type: `py-flask` is `werkzeug.formparser` on multipart and
 `flask-get_json/python-stdlib-json` on JSON, so the oracle can see that five
-Python targets are five parsers on multipart and one on XML.
+Python witnesses are five parsers on multipart and one on XML.
 
 The oracle reports both counts (`accept=12 reject=8 | parsers 12v7`) and adds a
 note when they diverge. It also flags the case where *every* parser appears on
@@ -224,7 +249,7 @@ that costs.
 
 ## Coverage warnings
 
-`chimera report` flags any target that accepted under 2% of inputs. A target
+`chimera report` flags any witness that accepted under 2% of inputs. A witness
 near zero is almost always a **grammar** problem — the requests never reach its
 parser in a form it will consider — not a result about that implementation.
 Publishing "framework X rejected everything" when the grammar never produced

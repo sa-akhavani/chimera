@@ -1,8 +1,9 @@
 """Late-bound placeholders.
 
-T-Reqs substitutes ``_HOST_``, ``_URI_``, ``_REQUEST_ID_`` and
-``_CONTENT_LENGTH_`` as it renders. Chimera keeps those and adds the ones the
-body-parsing oracle needs.
+``_HOST_``, ``_URI_``, ``_REQUEST_ID_`` and ``_CONTENT_LENGTH_`` carry the
+names the interoperable config format uses, so a grammar written against that
+format renders correctly here. The rest are Chimera's own, for what the
+body-parsing oracle and the edge layer need.
 
 Order matters. ``_CONTENT_LENGTH_`` and ``_BOUNDARY_`` depend on the final body
 bytes, so they resolve *after* mutation -- otherwise every mutation that touches

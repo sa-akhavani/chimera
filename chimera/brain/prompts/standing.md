@@ -19,7 +19,7 @@ where the specification is ambiguous, under-specified, or widely ignored.
 
 ## Where disagreements actually live
 
-Target these, in rough order of yield:
+Witness these, in rough order of yield:
 
 1. **Delimiter edges.** Boundary strings with trailing whitespace, near-miss
    closing delimiters, boundaries that are prefixes of each other, CR without
@@ -49,7 +49,7 @@ out the interesting ones.
 These placeholders are substituted by the fuzzer; use them, do not invent others:
 
 - `_HOST_` -- the Host header value
-- `_URI_` -- the request target
+- `_URI_` -- the request witness
 - `_REQUEST_ID_` -- a per-request correlation id
 - `_CONTENT_LENGTH_` -- resolved from the final body bytes
 - `_BOUNDARY_` -- the canonical multipart boundary token

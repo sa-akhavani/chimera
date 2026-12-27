@@ -7,7 +7,7 @@ Why it matters. Plain T-Reqs draws a seed, mutates, sends, and repeats. If a
 mutation finds a real split -- say a bare CR inside a multipart boundary -- then
 every further mutation layered on top of that input inherits the bare CR and
 reproduces the same split. The campaign then spends its remaining budget
-re-finding one bug, and the report is thousands of witnesses to six root causes.
+re-finding one bug, and the report is thousands of occurrences of six root causes.
 
 The rule here: a node that yields a finding is **closed**. It is kept as
 evidence but never used as a parent again. Exploration continues from benign
@@ -18,7 +18,7 @@ Two further guards layer on top:
 * **shape coverage** -- a derived structure already tested is not re-derived,
   even by a different seed, so the fleet is not asked the same question twice.
 * **signature dedup** -- two findings with the same behavioural signature
-  collapse into one cluster with several witnesses, however different the
+  collapse into one cluster with several occurrences, however different the
   inputs that reached them look.
 """
 
@@ -80,11 +80,17 @@ class FindingCluster:
     signature: str
     finding_class: str
     first_input_id: str
-    witnesses: list[str] = field(default_factory=list)
+    occurrences: list[str] = field(default_factory=list)
+    """Input ids that produced this signature.
+
+    Not "witnesses": that word now means a member of the fleet, and one
+    finding seen by 14 witnesses in a single input is a different claim from
+    one finding reproduced by 14 separate inputs.
+    """
 
     @property
-    def witness_count(self) -> int:
-        return len(self.witnesses)
+    def occurrence_count(self) -> int:
+        return len(self.occurrences)
 
 
 class LineageLedger:
@@ -164,8 +170,8 @@ class LineageLedger:
         """Close a node and attach it to its signature cluster.
 
         Returns ``(cluster, is_new)``. The flag is returned rather than left for
-        the caller to infer from ``witness_count``: the cluster is live and
-        keeps accumulating witnesses, so a count read later says nothing about
+        the caller to infer from ``occurrence_count``: the cluster is live and
+        keeps accumulating occurrences, so a count read later says nothing about
         whether *this* call discovered the behaviour.
         """
         node = self.nodes[input_id]
@@ -182,7 +188,7 @@ class LineageLedger:
                 first_input_id=input_id,
             )
             self.clusters[signature] = cluster
-        cluster.witnesses.append(input_id)
+        cluster.occurrences.append(input_id)
 
         # Close the subtree below it too: anything already queued under this
         # node inherits the structure that caused the finding.
@@ -261,7 +267,7 @@ class LineageLedger:
             counts[node.status.value] += 1
         counts["total"] = len(self.nodes)
         counts["clusters"] = len(self.clusters)
-        counts["witnesses"] = sum(c.witness_count for c in self.clusters.values())
+        counts["occurrences"] = sum(c.occurrence_count for c in self.clusters.values())
         return counts
 
     def pruning_yield(self) -> float:
@@ -273,5 +279,5 @@ class LineageLedger:
         """
         if not self.clusters:
             return 0.0
-        witnesses = sum(c.witness_count for c in self.clusters.values())
-        return witnesses / len(self.clusters)
+        occurrences = sum(c.occurrence_count for c in self.clusters.values())
+        return occurrences / len(self.clusters)

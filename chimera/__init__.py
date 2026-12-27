@@ -3,8 +3,8 @@
 Five parts, matching the project plan:
 
 1. ``chimera.brain``     -- reads RFCs, emits fuzzer grammar
-2. ``chimera.grammar``   -- T-Reqs-compatible derivation and mutation
-3. ``targets/``          -- 20 echo servers across 8 languages
+2. ``chimera.grammar``   -- grammar derivation and mutation
+3. ``witnesses/``          -- 20 echo servers across 8 languages
 4. ``chimera.oracle``    -- verdicts, differential analysis, feedback
 5. ``chimera.methods``   -- HTTP method interchangeability
 

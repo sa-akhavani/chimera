@@ -32,16 +32,16 @@ answer, and honest to report.
               │ exact bytes
               ▼
    ┌──────────────────────┐        ┌─────────────────────────┐
-   │  raw transport       │───────▶│  20 echo targets        │
+   │  raw transport       │───────▶│  20 echo witnesses        │
    │  chimera/transport   │        │  8 languages, 1 contract│
-   │  (sockets, no HTTP   │◀───────│  targets/               │
+   │  (sockets, no HTTP   │◀───────│  witnesses/               │
    │   client library)    │        └─────────────────────────┘
    └──────────┬───────────┘
               │ 20 reports
               ▼
    ┌──────────────────────┐
-   │  oracle              │  per-target verdict, then
-   │  chimera/oracle      │  cross-target differential class
+   │  oracle              │  per-witness verdict, then
+   │  chimera/oracle      │  cross-witness differential class
    └──────────┬───────────┘
               │ finding? signature?
               ▼
@@ -76,36 +76,41 @@ and disagree about what it contains. Nothing errors, and the system is
 inconsistent with itself.
 
 **Field order is part of the contract.** The success criterion is about the
-*first* field, so a target that serialises from a hash map manufactures
+*first* field, so a witness that serialises from a hash map manufactures
 reordering findings that are harness bugs. Where a framework's API genuinely
-cannot expose emission order (`go-fiber`), the target says so in a comment and
+cannot expose emission order (`go-fiber`), the witness says so in a comment and
 sorts for determinism, and the limitation is recorded in
-`targets/_contract/README.md`.
+`witnesses/_contract/README.md`.
 
 **The ledger closes a node on a finding.** See `docs/oracle.md` — this is the
-plan's dedup rule and the main thing Chimera adds to T-Reqs' search strategy.
+plan's dedup rule, and the reason a campaign's budget goes to unexplored
+structures instead of to one bug in a thousand costumes.
 
-## Relationship to T-Reqs
+## What the system is built around
 
-Chimera reimplements T-Reqs' input-tree core rather than forking it, but keeps
-the grammar format byte-compatible: `grammars/treqs-baseline.py` is the
-published example grammar, unmodified, and it loads. `config.grammar`,
-`opt(prob=)` markup, `symbol_mutation_types` (`0` = tree, `1` = string),
-`symbol_pool` and `char_pool` all mean what they mean upstream.
+| | Chimera |
+|---|---|
+| Unit of comparison | body parsers — 20 witnesses, 8 languages, 19 parsers |
+| Deployment | each witness reachable through configurable edges (CDN, load balancer, proxy); a finding is scoped to an `(edge, witness)` pair |
+| Oracle | per-witness parse verdict, six differential classes, parser-independence correction, stability re-testing |
+| Search | lineage ledger; descent closed below a finding |
+| Dedup | behavioural signature clustering, canary-canonicalised |
+| Grammar source | hand-written seed packs plus RFC-derived synthesis |
+| Interchange modes | HTTP method and Content-Type, both byte-exact |
 
-That compatibility is not nostalgia. "Chimera found N findings T-Reqs did not"
-is only a claim if the same grammar and the same seeds can run through both.
+## Grammar-format interoperability
 
-What is new:
+The loader reads two formats. One is Chimera's own YAML. The other is the
+Python `config` format used by T-Reqs (Jabiyev et al., CCS 2021):
+`config.grammar`, `opt(prob=)` markup, `symbol_mutation_types` (`0` = tree,
+`1` = string), `symbol_pool` and `char_pool`, all with their published
+meanings. `grammars/treqs-baseline.py` is that project's example grammar,
+unmodified, and it loads.
 
-| | T-Reqs | Chimera |
-|---|---|---|
-| Target of comparison | proxy/origin chains, request smuggling | body parsers, 20 targets, 8 languages |
-| Oracle | response differences between two hops | per-target parse verdict + 6 differential classes |
-| Search | draw seed, mutate, repeat | lineage ledger; descent closed below a finding |
-| Dedup | none | behavioural signature clustering |
-| Grammar source | hand-written | hand-written seed packs + RFC-derived synthesis |
-| Methods | one grammar symbol | its own campaign mode, byte-exact swapping |
+Reading that format is a deliberate interoperability choice, not a dependency:
+a claim that one system finds what another does not is only a claim if both can
+be run on identical grammars and identical seeds. Nothing in Chimera's
+derivation engine, oracle, fleet or search is inherited from it.
 
 ## Reproducibility
 
@@ -117,5 +122,5 @@ carry a seed, not a 4 KB blob.
 
 `chimera replay <db> <input-id>` re-sends a stored input and prints the verdicts.
 It is deterministic: run it three times and the verdicts do not move. If they
-do, something in the fleet is stateful and that is a bug in the target, not a
+do, something in the fleet is stateful and that is a bug in the witness, not a
 finding.

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chimera.local/witnesses/report.schema.json",
+  "title": "Chimera echo-witness report",
+  "description": "Every witness answers every request with this object, HTTP 200, regardless of what its parser did. A non-200 or a non-conforming body is itself a signal the oracle records as reject_server.",
+  "type": "object",
+  "required": ["witness", "lang", "framework", "parser", "fields", "parse_error"],
+  "additionalProperties": true,
+  "properties": {
+    "witness": {
+      "type": "string",
+      "description": "Witness id, matching witnesses.yaml. The transport keys on this, so it must be exact."
+    },
+    "lang": { "type": "string" },
+    "framework": { "type": "string" },
+    "framework_version": { "type": "string" },
+    "parser": {
+      "type": "string",
+      "description": "The body parser actually exercised, named as specifically as possible (e.g. 'werkzeug.formparser', 'busboy', 'mime/multipart'). This is the unit of comparison: two witnesses sharing a parser are not independent evidence."
+    },
+    "request_id": {
+      "type": "string",
+      "description": "Echo of X-Chimera-Id, as the framework parsed it. Absent if header parsing failed."
+    },
+    "method": { "type": "string" },
+    "path": { "type": "string" },
+    "content_type": { "type": ["string", "null"] },
+    "body_len": { "type": "integer", "minimum": 0 },
+    "fields": {
+      "type": "array",
+      "description": "Parsed body fields IN THE ORDER THE PARSER PRODUCED THEM. Order is load-bearing: the oracle's success criterion is about the FIRST field, so a witness that sorts or maps its fields destroys the signal. Use an ordered structure, never a plain hash whose iteration order is unspecified.",
+      "items": {
+        "type": "object",
+        "required": ["name", "value", "kind"],
+        "properties": {
+          "name": { "type": "string" },
+          "value": {
+            "type": "string",
+            "description": "For a file part, the content. Truncated to 4096 bytes; see value_truncated."
+          },
+          "kind": { "type": "string", "enum": ["text", "file"] },
+          "filename": { "type": ["string", "null"] },
+          "value_truncated": { "type": "boolean" }
+        }
+      }
+    },
+    "parse_error": {
+      "type": ["string", "null"],
+      "description": "The parser's own error, verbatim and untranslated, or null. Non-null means the parser saw the body and refused it (reject_app), which is a different result from never reaching the handler (reject_server)."
+    }
+  }
+}

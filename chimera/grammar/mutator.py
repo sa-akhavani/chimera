@@ -1,11 +1,11 @@
 """Mutation operators.
 
-T-Reqs offers two, selected per symbol by ``symbol_mutation_types``:
+Two, selected per symbol by the pack's mutation policy:
 
 * tree mutation   -- replace a subtree with a fresh derivation of some symbol
 * string mutation -- insert / replace / delete a byte from ``char_pool``
 
-Chimera keeps both, byte-exact, and records every operator application in
+Both are byte-exact, and every operator application is recorded in
 ``InputTree.mutation_log``. The log is what the lineage ledger prunes on: a
 finding's log is the minimal recipe, and nothing is descended from it again.
 """
@@ -16,8 +16,9 @@ import random
 from dataclasses import dataclass
 
 from .node import InputTreeNode
+from .placeholders import PlaceholderContext
 from .spec import Alternative, GrammarPack, MutationKind
-from .tree import InputTree, _expand
+from .tree import InputTree, _expand, bake_early
 
 DEFAULT_CHAR_POOL = [bytes([i]) for i in range(0x00, 0x80)]
 
@@ -96,14 +97,17 @@ class Mutator:
         node = rng.choice(candidates)
         kind = self.pack.policy.kind_for(node.symbol or "")
         if kind is MutationKind.TREE:
-            return self._tree_mutation(node, rng)
+            return self._tree_mutation(node, rng, tree.ctx)
         return self._string_mutation(node, rng)
 
-    def _tree_mutation(self, node: InputTreeNode, rng: random.Random) -> MutationOp | None:
+    def _tree_mutation(
+        self, node: InputTreeNode, rng: random.Random, ctx: PlaceholderContext
+    ) -> MutationOp | None:
         """Regrow ``node`` as a derivation of a symbol drawn from the pool.
 
-        T-Reqs semantics: if ``symbol_pool`` is empty, draw from the node's own
-        children, which keeps the replacement structurally plausible.
+        If ``symbol_pool`` is empty, draw from the node's own children, which
+        keeps the replacement structurally plausible. (This is also what the
+        interoperable config format specifies for an empty pool.)
         """
         pool = self.pack.policy.symbol_pool
         if pool:
@@ -124,6 +128,10 @@ class Mutator:
         original_symbol = node.symbol
         node.symbol = replacement_symbol
         _expand(node, self.pack, rng, depth=node.depth())
+        # The regrown subtree came straight from the grammar, so its terminals
+        # still hold template tokens. Bake them now, exactly as derivation does
+        # -- otherwise `_CANARY_NAME_` goes out on the wire as literal bytes.
+        bake_early(node, ctx)
         node.symbol = original_symbol
         return MutationOp("tree", original_symbol or "?", f"regrown-as={replacement_symbol}")
 

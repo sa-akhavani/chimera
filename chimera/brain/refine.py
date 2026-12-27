@@ -7,8 +7,8 @@ What gets fed back is deliberately *not* raw logs. A campaign produces hundreds
 of thousands of verdict rows, and dumping them would cost a fortune and bury the
 signal. Three summaries go back instead:
 
-* the per-target verdict histogram -- which parsers are permissive, which strict;
-* coverage gaps -- targets accepting almost nothing, which is a grammar failure
+* the per-witness verdict histogram -- which parsers are permissive, which strict;
+* coverage gaps -- witnesses accepting almost nothing, which is a grammar failure
   rather than a result, and the single most common way a campaign wastes budget;
 * one witness per distinct finding signature, with its raw bytes.
 
@@ -46,7 +46,7 @@ class Feedback:
 
 
 def collect(store: Store, max_findings: int = 15) -> Feedback:
-    profile_rows = store.target_profile()
+    profile_rows = store.witness_profile()
     gap_rows = store.coverage_gaps()
     finding_rows = store.split_examples(limit=max_findings)
 
@@ -56,7 +56,7 @@ def collect(store: Store, max_findings: int = 15) -> Feedback:
         findings=_render_findings(finding_rows),
         totals={
             "verdicts": sum(r["n"] for r in profile_rows),
-            "targets": len({r["target"] for r in profile_rows}),
+            "witnesses": len({r["witness"] for r in profile_rows}),
             "findings": len(finding_rows),
         },
     )
@@ -65,10 +65,10 @@ def collect(store: Store, max_findings: int = 15) -> Feedback:
 def _render_profile(rows: list[sqlite3.Row]) -> str:
     if not rows:
         return "(no verdicts recorded yet)"
-    by_target: dict[str, list[str]] = {}
+    by_witness: dict[str, list[str]] = {}
     for row in rows:
-        by_target.setdefault(row["target"], []).append(f"{row['verdict']}={row['n']}")
-    return "\n".join(f"{t:<18} {'  '.join(v)}" for t, v in sorted(by_target.items()))
+        by_witness.setdefault(row["witness"], []).append(f"{row['verdict']}={row['n']}")
+    return "\n".join(f"{t:<18} {'  '.join(v)}" for t, v in sorted(by_witness.items()))
 
 
 def _render_gaps(rows: list[sqlite3.Row]) -> str:
@@ -79,7 +79,7 @@ def _render_gaps(rows: list[sqlite3.Row]) -> str:
         total = row["total"] or 1
         pct = 100.0 * (row["accepted"] or 0) / total
         flag = "  <-- grammar never reaches this parser" if pct < 2.0 else ""
-        out.append(f"{row['target']:<18} accepted {row['accepted']}/{total} ({pct:.1f}%){flag}")
+        out.append(f"{row['witness']:<18} accepted {row['accepted']}/{total} ({pct:.1f}%){flag}")
     return "\n".join(out)
 
 

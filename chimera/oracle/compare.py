@@ -1,8 +1,8 @@
-"""Differential analysis across targets.
+"""Differential analysis across witnesses.
 
 One request produces 20 verdicts. This module decides whether that vector is
 interesting, what kind of interesting it is, and which signature it belongs to
-so that the hundredth witness of a known bug does not get reported as new.
+so that the hundredth occurrence of a known bug does not get reported as new.
 """
 
 from __future__ import annotations
@@ -12,43 +12,57 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
 
-from .verdict import TargetVerdict, Verdict
+from .verdict import Verdict, WitnessVerdict
 
 
 class FindingClass(str, Enum):
     NONE = "none"
-    """Every usable target agreed. Not interesting."""
+    """Every usable witness agreed. Not interesting."""
 
     SPLIT_ACCEPT = "split_accept"
-    """Some targets accepted the canary, others rejected the request outright.
+    """Some witnesses accepted the canary, others rejected the request outright.
     The classic parser-differential shape: one tier of a stack would pass this
     through and the next would not."""
 
     CONTENT_DISAGREEMENT = "content_disagreement"
-    """Two or more targets accepted and disagree about the first field. The
+    """Two or more witnesses accepted and disagree about the first field. The
     most dangerous class -- nothing errors anywhere, and two components of the
     same system hold different data."""
 
     LONE_ACCEPT = "lone_accept"
-    """Exactly one target accepted. Usually a permissive outlier."""
+    """Exactly one witness accepted. Usually a permissive outlier."""
 
     LONE_REJECT = "lone_reject"
-    """Exactly one target rejected what everything else accepted. Usually a
+    """Exactly one witness rejected what everything else accepted. Usually a
     strict outlier, and the cheapest kind of finding to dismiss -- but it is
     also how you find the one parser that is right."""
 
     LIVENESS = "liveness"
-    """A target hung or stopped answering. Possible DoS surface; always worth
+    """A witness hung or stopped answering. Possible DoS surface; always worth
     separating from a parse rejection."""
+
+    EDGE_EFFECT = "edge_effect"
+    """The same witness answered differently depending on what fronted it.
+
+    Not a parser finding at all -- the parser is a constant here. Either the
+    edge answered in the parser's place, or it forwarded something other than
+    what was sent. Classified separately because the remediation is in a
+    different system, and because an edge that rewrites bodies invalidates
+    every other class measured behind it.
+
+    Only produced by ``analyse_fleet``; a single-edge campaign can never see
+    it, which is itself a reason to run the control edge alongside the others.
+    """
 
 
 # Which classes a campaign reports by default. LONE_REJECT is noisy on a
-# 20-target fleet, so it is opt-in.
+# 20-witness fleet, so it is opt-in.
 DEFAULT_REPORTABLE = (
     FindingClass.SPLIT_ACCEPT,
     FindingClass.CONTENT_DISAGREEMENT,
     FindingClass.LONE_ACCEPT,
     FindingClass.LIVENESS,
+    FindingClass.EDGE_EFFECT,
 )
 
 
@@ -56,11 +70,11 @@ DEFAULT_REPORTABLE = (
 class Differential:
     finding_class: FindingClass
     signature: str
-    verdicts: dict[str, TargetVerdict]
+    verdicts: dict[str, WitnessVerdict]
     clusters: dict[str, list[str]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     parsers: dict[str, str] = field(default_factory=dict)
-    """target -> parser, for the independence correction below."""
+    """witness -> parser, for the independence correction below."""
 
     @property
     def is_finding(self) -> bool:
@@ -76,8 +90,8 @@ class Differential:
             if v.verdict in (Verdict.REJECT_APP, Verdict.REJECT_SERVER, Verdict.NO_RESPONSE)
         )
 
-    def _parsers_of(self, targets: list[str]) -> list[str]:
-        return sorted({self.parsers.get(t) or t for t in targets})
+    def _parsers_of(self, witnesses: list[str]) -> list[str]:
+        return sorted({self.parsers.get(t) or t for t in witnesses})
 
     def accepting_parsers(self) -> list[str]:
         return self._parsers_of(self.accepting())
@@ -86,10 +100,10 @@ class Differential:
         return self._parsers_of(self.rejecting())
 
     def independence(self) -> tuple[int, int]:
-        """(distinct parsers involved, distinct targets involved).
+        """(distinct parsers involved, distinct witnesses involved).
 
-        When these diverge sharply the finding is weaker than the target count
-        suggests -- the extra targets are the same parser counted twice."""
+        When these diverge sharply the finding is weaker than the witness count
+        suggests -- the extra witnesses are the same parser counted twice."""
         usable = [t for t, v in self.verdicts.items() if v.verdict.is_usable]
         return len(self._parsers_of(usable)), len(usable)
 
@@ -119,13 +133,13 @@ class Differential:
 
 
 def analyse(
-    verdicts: dict[str, TargetVerdict],
+    verdicts: dict[str, WitnessVerdict],
     reportable: tuple[FindingClass, ...] = DEFAULT_REPORTABLE,
     parsers: dict[str, str] | None = None,
 ) -> Differential:
     """Classify one verdict vector.
 
-    ``parsers`` maps target -> parser name. Supplying it does not change the
+    ``parsers`` maps witness -> parser name. Supplying it does not change the
     classification -- a disagreement is a disagreement -- but it annotates the
     result with how many *independent* parsers are really involved.
     """
@@ -135,20 +149,20 @@ def analyse(
 
     down = [t for t, v in verdicts.items() if v.verdict is Verdict.DOWN]
     if down:
-        notes.append(f"targets down (excluded): {', '.join(sorted(down))}")
+        notes.append(f"witnesses down (excluded): {', '.join(sorted(down))}")
 
     if len(usable) < 2:
         return Differential(
             FindingClass.NONE,
             _signature(FindingClass.NONE, usable),
             verdicts,
-            notes=notes + ["fewer than two usable targets"],
+            notes=notes + ["fewer than two usable witnesses"],
             parsers=parsers,
         )
 
     clusters: dict[str, list[str]] = defaultdict(list)
-    for target, verdict in usable.items():
-        clusters[verdict.key()].append(target)
+    for witness, verdict in usable.items():
+        clusters[verdict.key()].append(witness)
     clusters = {k: sorted(v) for k, v in sorted(clusters.items())}
 
     hung = [t for t, v in usable.items() if v.verdict is Verdict.HANG]
@@ -160,7 +174,7 @@ def analyse(
         if v.verdict in (Verdict.REJECT_APP, Verdict.REJECT_SERVER, Verdict.NO_RESPONSE)
     ]
 
-    # Distinct non-empty first fields seen among accepting targets.
+    # Distinct non-empty first fields seen among accepting witnesses.
     contents = {
         v.first_field
         for v in usable.values()
@@ -190,11 +204,11 @@ def analyse(
         cls, _signature(cls, usable), verdicts, clusters, notes, parsers
     )
     if cls is not FindingClass.NONE and parsers:
-        n_parsers, n_targets = diff.independence()
-        if n_parsers < n_targets:
+        n_parsers, n_witnesses = diff.independence()
+        if n_parsers < n_witnesses:
             notes.append(
-                f"independence: {n_targets} targets but only {n_parsers} "
-                f"distinct parsers -- read the parser split, not the target count"
+                f"independence: {n_witnesses} witnesses but only {n_parsers} "
+                f"distinct parsers -- read the parser split, not the witness count"
             )
         if diff.is_single_parser_split():
             notes.append(
@@ -204,10 +218,10 @@ def analyse(
     return diff
 
 
-def _signature(cls: FindingClass, verdicts: dict[str, TargetVerdict]) -> str:
+def _signature(cls: FindingClass, verdicts: dict[str, WitnessVerdict]) -> str:
     """Stable identity of a finding, independent of which input produced it.
 
-    Built from the sorted (target, verdict-key) pairs, so the same behavioural
+    Built from the sorted (witness, verdict-key) pairs, so the same behavioural
     split reached from two different mutations collapses to one signature. This
     is what turns "4,000 crashes" into "6 bugs".
     """

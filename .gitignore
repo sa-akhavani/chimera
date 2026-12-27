@@ -17,11 +17,11 @@ rfcs/cache/*.txt
 grammars/generated/*.yaml
 !grammars/generated/.gitkeep
 
-# Target build junk
-targets/**/node_modules/
-targets/**/target/
-targets/**/vendor/
-targets/**/bin/
-targets/**/obj/
-targets/**/.gradle/
-targets/**/build/
+# Witness build junk
+witnesses/**/node_modules/
+witnesses/**/target/
+witnesses/**/vendor/
+witnesses/**/bin/
+witnesses/**/obj/
+witnesses/**/.gradle/
+witnesses/**/build/

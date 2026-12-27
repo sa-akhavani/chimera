@@ -20,12 +20,12 @@ Three confirmed problems, two of which currently distort published numbers.
       what a bug report needs to carry.
 
 - [x] **1.2 `parser` is declared but never read.**
-      `targets.yaml` records a parser for all 20 targets; `TargetEndpoint` has
+      `witnesses.yaml` records a parser for all 20 witnesses; `WitnessEndpoint` has
       no such field and the oracle never sees it. `accept=15 reject=5` is
       reported as 20 independent witnesses when `go-gin`/`go-nethttp` share
       `mime/multipart` and `node-express`/`node-fastify` share busboy.
       **Fix:** carry `parser` through, and report the parser-level split
-      alongside the target-level one.
+      alongside the witness-level one.
 
 - [x] **1.3 The scheduler spins instead of widening.**
       The 400-iteration fleet run delivered 44 inputs (11%); 356 iterations
@@ -41,7 +41,7 @@ Three confirmed problems, two of which currently distort published numbers.
       better predictor of behaviour than the current text. RFC 2616 especially.
 - [x] **2.2 Cover all four body content types end to end:** multipart,
       form-urlencoded, JSON, **XML** (currently absent from grammars *and* from
-      every target's parse branch).
+      every witness's parse branch).
 - [x] **2.3 Verify every RFC number against the registry** before trusting it;
       do not take obsoletes/obsoleted-by chains from memory.
 
@@ -57,7 +57,7 @@ Three confirmed problems, two of which currently distort published numbers.
 - [x] **3.3 Cross-RFC conflicts** — where two specs give different answers for
       the same bytes (the XML charset rule in 3023 vs 7303 is the canonical
       example; obs-fold in 2616 vs 9112 is another).
-- [x] **3.4 Grammar synthesis targets recorded ambiguities** rather than
+- [x] **3.4 Grammar synthesis witnesses recorded ambiguities** rather than
       re-deriving syntax that the hand-written packs already cover.
 
 ## 4. Flakiness gate  ✅ done
@@ -82,7 +82,7 @@ Three confirmed problems, two of which currently distort published numbers.
 - [x] **6.1 Canary honoured everywhere, not just in the campaign.**
       `campaign.yaml` always had `canary_name`/`canary_value`, but five sites in
       `cli.py` hardcoded them, so `replay`, `methods`, `minimize` and
-      `targets check` scored every target as having lost the field under any
+      `witnesses check` scored every witness as having lost the field under any
       custom canary. They now read it from the run database
       (`Store.canary()`), with CLI overrides.
 - [x] **6.2 Escaped forms derived, not written out.** Three packs spelled the
@@ -93,7 +93,7 @@ Three confirmed problems, two of which currently distort published numbers.
       derive from whatever is configured.
 - [x] **6.3 Format validity is checked and explained.** `user[email]` is not a
       legal XML element name, so the probe emitted malformed XML and the table
-      read "xml: 5/20" — which looks like fourteen targets lacking XML support.
+      read "xml: 5/20" — which looks like fourteen witnesses lacking XML support.
       `canary_format_problems()` now says why, per format.
 - [x] **6.4 Rich markup escaped at every print site.** A field named
       `user[email]` printed raw lost the bracketed part, because Rich reads
@@ -109,21 +109,86 @@ Three confirmed problems, two of which currently distort published numbers.
 
 ---
 
+## 8. Canary integrity and the witness rename  ✅ done
+
+- [x] **Tree mutation baked placeholders.** `_tree_mutation` regrew subtrees
+      from the grammar and never resolved the new terminals, so literal
+      `_CANARY_NAME_` / `_LT_` bytes went on the wire: 196/600 multipart,
+      271/600 XML, 100% correlated with a tree op. `bake_early()` is now shared
+      by derivation and mutation. Measured 0/600 across all four packs after.
+- [x] **Signature fragmentation.** The observed first field went into the
+      signature verbatim, so one root cause minted a signature per canary dent
+      (six, verified live). `planted_canary()` resolves the dent once from the
+      payload; witnesses are then matched exactly. An intact canary and a
+      genuinely different mangling (PHP's space-to-underscore) still separate.
+- [x] **`targets` renamed to `witnesses`** everywhere: directory, manifest, CLI
+      (`chimera witnesses check`), wire contract field, Python identifiers,
+      docs. Build-tool paths kept their names (`maven.compiler.target`, cargo's
+      `target/`, hatch's `[tool.hatch.build.targets.wheel]`, ruff's
+      `target-version`, T-Reqs' `config.target_urls`).
+- [x] **Split the two meanings of "witness".** The ledger used it for *an input
+      that exhibits a finding*; that is now `occurrences`, with a column rename
+      migration. The fleet are the witnesses.
+- [x] Regression tests: `tests/test_canary_integrity.py` (13),
+      `tests/test_store_migration.py` (4). Suite 125 -> 142.
+
+## Open question, not yet decided
+
+**Should string mutation be able to edit the canary's own bytes at all?**
+Measured: it destroys the literal canary name in 11% (multipart) to 41%
+(urlencoded) of mutated inputs. Confining edits to the framing around it would
+recover much of that budget, but would also remove a legitimate input class —
+a NUL planted inside a field value, where parsers genuinely differ on
+truncation. Left as is; the signature damage it used to cause is fixed.
+
+## 9. Edge layer and Content-Type interchange  ✅ done
+
+- [x] **Framing**: no lineage claims anywhere. The grammar-format citation
+      stays where it documents what a field means, as related work.
+- [x] **Edge layer.** An observation is an `(edge, witness)` pair.
+      `chimera/edges.py`, cross-product loader, `pair_id` keying through the
+      transport, `analyse_fleet` with per-edge differentials and the three
+      effect kinds (blocked / admitted / altered), `pair_classes` and
+      `edge_results` tables, `chimera edges list|check` and `chimera by-edge`.
+      Local nginx and haproxy edges generated by `scripts/gen_edge_config.py`;
+      `make up-edges`.
+- [x] **Port routing**, as chosen: one listener per witness per edge, so every
+      pair gets byte-identical input and a difference has exactly two possible
+      sources. Host-header routing was rejected for requiring a rewrite of the
+      bytes under test.
+- [x] **Content-Type interchange.** Declared types rendered from the packs'
+      own `<content-type>` rules with RFC citations, plus the three structural
+      operations (absent, duplicated, copied). `chimera content-types`,
+      optionally across every edge. Conflicting-type recovery is reported
+      separately from malformed-parameter tolerance.
+- [x] Shared `InterchangeMatrix` with an axis label, `recovered_canary()`.
+- [x] Tests: `test_edges.py` (19), `test_mediatype.py` (14), plus two store
+      tests locking the SCHEMA/`_ADDED_COLUMNS` invariant. Suite 145 -> 177.
+
+**Found by running it:** the first multi-edge campaign produced a real edge
+effect. `boundary=chimeraBOUNDARY` with a trailing space -- PHP's rfc1867
+parser finds nothing on the wire, and recovers the field intact behind either
+proxy, because both strip trailing OWS from the field value (RFC 9110 §5.5).
+Two independent implementations, so a class of behaviour rather than a quirk.
+
+**Still open here:** the *origin-view* oracle class -- comparing what the origin
+received against what the client sent, rather than comparing witnesses to each
+other. Needs an edge that reports its own forwarded bytes.
+
 ## Next up
 
 Ordered by what each buys. Nothing here is started.
 
 ### A. Proxy / origin chains  ← the paper
 
-Put nginx, HAProxy, Envoy and Apache in front of the origins. Right now a
-finding is a curiosity — "15 parsers disagree". With a chain it becomes "nginx
-forwards this and Gunicorn reads a *different field name*", which is
-exploitable and reconnects to T-Reqs' smuggling lineage from the body-parsing
-side.
+Superseded by the edge layer — see `docs/edges.md`. A witness is now reachable
+through any number of configured edges, and a finding is scoped to an
+`(edge, witness)` pair, so "the same parser answers differently depending on
+what fronts it" is a first-class result rather than a separate mode.
 
-Concretely: a `chains:` section in `targets.yaml` (proxy image + origin
-target), and a new oracle class comparing what the origin saw against what the
-client sent. Everything else below is infrastructure for this.
+What remains open here is the *origin-view* oracle class: comparing what the
+origin received against what the client sent, rather than comparing witnesses
+to each other. That needs an edge that can report its own forwarded bytes.
 
 ### B. First real brain synthesis call
 
@@ -132,6 +197,10 @@ corpus budgeting, section validation, quote verification. **No synthesis call
 has been made against the API.** Until one is, the schema, the prompts and the
 citation checks are unexercised against real output. This costs money, which is
 why it has not been done unprompted.
+
+**Runbook: [`docs/first-brain-call.md`](docs/first-brain-call.md)** — auth
+setup, the exact two commands, cost, the four failure modes to watch for and
+what each one means. Written to be executed cold.
 
 ### C. Coverage guidance
 
@@ -177,7 +246,7 @@ accepted trade-offs, not bugs to fix:
   against raw bytes.
 - `Connection: close` survives minimization for the harness's benefit, not any
   parser's.
-- Five Python targets share `xml.etree.ElementTree`: five witnesses on
+- Five Python witnesses share `xml.etree.ElementTree`: five witnesses on
   multipart, one on XML. The per-content-type `parser` field makes this visible.
 - The brain can quote faithfully and still interpret wrongly. Readings are
   hypotheses until a campaign runs them.

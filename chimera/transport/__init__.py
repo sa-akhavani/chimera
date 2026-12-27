@@ -3,8 +3,8 @@
 from .raw import (
     Delivery,
     Response,
-    TargetEndpoint,
     TransportConfig,
+    WitnessEndpoint,
     broadcast,
     send_once,
 )
@@ -12,7 +12,7 @@ from .raw import (
 __all__ = [
     "Delivery",
     "Response",
-    "TargetEndpoint",
+    "WitnessEndpoint",
     "TransportConfig",
     "broadcast",
     "send_once",
