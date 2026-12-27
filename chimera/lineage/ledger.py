@@ -37,7 +37,8 @@ class NodeStatus(str, Enum):
     """Judged, no finding. The only status eligible to be a parent."""
 
     FINDING = "finding"
-    """Produced a finding. Closed for descent."""
+    """Produced a finding. Closed for descent, unless the prune scope kept it
+    open -- see ``LineageNode.keep_open``."""
 
     PRUNED = "pruned"
     """Closed because an ancestor produced a finding, or the shape was already
@@ -68,9 +69,20 @@ class LineageNode:
     finding_class: str | None = None
     children: list[str] = field(default_factory=list)
 
+    keep_open: bool = False
+    """Set on a finding node the prune scope declined to close.
+
+    The node is still a finding and is still clustered and reported; what it
+    keeps is its eligibility to be a parent. The two are separate claims: "this
+    input produced a result" and "this input has nothing left to give". Only
+    the second is a reason to stop mutating it, and only the campaign's prune
+    scope can judge it -- see ``FleetDifferential.closes_lineage``."""
+
     @property
     def open_for_descent(self) -> bool:
-        return self.status is NodeStatus.BENIGN
+        if self.status is NodeStatus.BENIGN:
+            return True
+        return self.status is NodeStatus.FINDING and self.keep_open
 
 
 @dataclass
@@ -156,7 +168,9 @@ class LineageLedger:
     # ---- verdict recording ------------------------------------------------
 
     def record_benign(self, input_id: str) -> None:
-        self.nodes[input_id].status = NodeStatus.BENIGN
+        node = self.nodes[input_id]
+        node.status = NodeStatus.BENIGN
+        node.keep_open = False
 
     def record_failed(self, input_id: str, reason: str = "") -> None:
         node = self.nodes[input_id]
@@ -165,19 +179,28 @@ class LineageLedger:
             node.finding_class = f"failed:{reason}"[:120]
 
     def record_finding(
-        self, input_id: str, signature: str, finding_class: str
+        self,
+        input_id: str,
+        signature: str,
+        finding_class: str,
+        keep_open: bool = False,
     ) -> tuple[FindingCluster, bool]:
-        """Close a node and attach it to its signature cluster.
+        """Record a finding on a node and attach it to its signature cluster.
 
         Returns ``(cluster, is_new)``. The flag is returned rather than left for
         the caller to infer from ``occurrence_count``: the cluster is live and
         keeps accumulating occurrences, so a count read later says nothing about
         whether *this* call discovered the behaviour.
+
+        ``keep_open`` leaves the node eligible to be a parent and leaves its
+        subtree alone. The finding is recorded either way; what changes is
+        whether the search is allowed to carry on from here.
         """
         node = self.nodes[input_id]
         node.status = NodeStatus.FINDING
         node.signature = signature
         node.finding_class = finding_class
+        node.keep_open = keep_open
 
         cluster = self.clusters.get(signature)
         is_new = cluster is None
@@ -191,8 +214,10 @@ class LineageLedger:
         cluster.occurrences.append(input_id)
 
         # Close the subtree below it too: anything already queued under this
-        # node inherits the structure that caused the finding.
-        self._prune_descendants(input_id)
+        # node inherits the structure that caused the finding. Not when the node
+        # is kept open -- its descendants are the whole point of keeping it.
+        if not keep_open:
+            self._prune_descendants(input_id)
         return cluster, is_new
 
     @staticmethod
@@ -268,6 +293,11 @@ class LineageLedger:
         counts["total"] = len(self.nodes)
         counts["clusters"] = len(self.clusters)
         counts["occurrences"] = sum(c.occurrence_count for c in self.clusters.values())
+        counts["kept_open"] = sum(
+            1
+            for n in self.nodes.values()
+            if n.status is NodeStatus.FINDING and n.keep_open
+        )
         return counts
 
     def pruning_yield(self) -> float:

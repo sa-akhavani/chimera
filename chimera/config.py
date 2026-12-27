@@ -18,6 +18,7 @@ import yaml
 from .edges import EdgeFleet, load_edges
 from .grammar.placeholders import LengthPolicy
 from .oracle.compare import DEFAULT_REPORTABLE, FindingClass
+from .oracle.fleet import PRUNE_SCOPES, PruneScope
 from .transport.raw import TransportConfig, WitnessEndpoint
 
 DEFAULT_WITNESSES_FILE = "witnesses/witnesses.yaml"
@@ -70,7 +71,17 @@ class CampaignConfig:
     exactly the signal the brain's refinement step consumes."""
     dedup_shapes: bool = True
     prune_on_finding: bool = True
-    """The plan's rule. Off only for an ablation measuring what pruning buys."""
+    """Whether the scheduler descends the lineage at all. Off only for an
+    ablation measuring what descent buys: the campaign then mutates a fresh
+    derivation every time."""
+
+    prune_scope: str = PruneScope.REFERENCE.value
+    """How much of the fleet has to fire before an input stops being mutated.
+
+    ``any`` closes on the first pair that fires anywhere; ``reference`` closes
+    only when the reference edge fires, so an input that moved only an edge
+    stays open; ``all`` waits for every edge. Identical for a run with one edge
+    -- see ``FleetDifferential.closes_lineage``."""
 
     canary_name: str = "chimera_f1"
     canary_value: str = "chimera_v1"
@@ -113,6 +124,16 @@ class CampaignConfig:
 
     def reportable_classes(self) -> tuple[FindingClass, ...]:
         return tuple(FindingClass(c) for c in self.reportable)
+
+    def __post_init__(self) -> None:
+        # Checked here rather than where it is used: a typo in the scope silently
+        # changes how much of the search is thrown away, and a campaign that
+        # discovers that on iteration 900 has already lost the run.
+        if self.prune_scope not in PRUNE_SCOPES:
+            raise ValueError(
+                f"unknown prune_scope {self.prune_scope!r}; "
+                f"expected one of {', '.join(PRUNE_SCOPES)}"
+            )
 
     def length_policy_enum(self) -> LengthPolicy:
         return LengthPolicy(self.length_policy)

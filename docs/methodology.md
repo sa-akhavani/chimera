@@ -132,8 +132,11 @@ flowchart TD
     RETEST -->|"1-2/3"| FLAKY["finding: FLAKY<br/><i>nondeterministic parser</i>"]
     RETEST -->|"0/3"| SPUR["finding: SPURIOUS<br/><i>load or timing</i>"]
 
-    STABLE & FLAKY & SPUR --> CLOSE["node CLOSED for descent<br/><b>never mutated on top of</b>"]
-    CLOSE --> STORE[("run database (SQLite)<br/>inputs · verdicts · findings<br/>+ raw bytes for findings")]
+    STABLE & FLAKY & SPUR --> SCOPE{"prune scope:<br/>did the reference<br/>edge fire?"}
+    SCOPE -->|"yes"| CLOSE["node CLOSED for descent<br/><b>never mutated on top of</b>"]
+    SCOPE -->|"no, only an edge did"| KEPT["finding recorded,<br/>node stays a parent"]
+    KEPT --> SCHED
+    CLOSE & KEPT --> STORE[("run database (SQLite)<br/>inputs · verdicts · findings<br/>+ raw bytes for findings")]
 
     subgraph POST["Post-processing  (on demand)"]
         MIN["minimize: ddmin<br/>lines, then bytes<br/>signature held invariant"]
@@ -511,6 +514,18 @@ flows toward structures whose behaviour is still unknown.
 The run summary prints `occurrences per distinct finding`. Near 1.0 means the rule
 is working; a large number means it is not and the headline count should not be
 trusted. `--no-prune` is the ablation arm.
+
+**The rule's scope, once there is an edge layer.** The argument above is about
+the input: *this structure* discriminates parsers, so its children mostly
+re-discriminate them. It does not carry over to an intermediary. An input that
+changed nothing among the parsers but was rewritten by one proxy has told you
+something about the proxy, and nothing about whether its structure is exhausted
+as a discriminator — closing it there discards a live branch on irrelevant
+evidence. So reporting and pruning are decided separately. `prune_scope` takes
+`any` (close on the first pair that fires), `reference` (the default: close only
+when the reference edge fires) or `all` (wait for every edge); with one edge
+configured the three are the same rule, so nothing recorded before the edge
+layer is reinterpreted. Measured effect and its cost: [edges.md](edges.md).
 
 ---
 

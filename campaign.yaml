@@ -25,10 +25,23 @@ max_generation: 12
 # both structural breadth and mutation depth.
 depth_bias: 0.5
 
-# The plan's rule: a mutation that yields a finding is never mutated on top of.
-# Set both false for the ablation arm (`chimera fuzz --no-prune`).
+# Whether the scheduler descends the lineage at all. Set both false for the
+# ablation arm (`chimera fuzz --no-prune`).
 prune_on_finding: true
 dedup_shapes: true
+
+# How much of the fleet has to fire before an input stops being mutated.
+#
+#   any        close on the first pair that fires anywhere
+#   reference  close only when the reference edge fires, so an input that moved
+#              only an edge stays open -- "haproxy stripped a trailing space" is
+#              a fact about haproxy, not evidence that this structure is mined
+#              out as a parser discriminator
+#   all        close only once every edge has fired
+#
+# Identical for a run with one edge, since that edge is the reference and an
+# edge effect needs two edges to exist. See docs/edges.md.
+prune_scope: reference
 
 # The oracle looks for exactly this field, first.
 canary_name: chimera_f1

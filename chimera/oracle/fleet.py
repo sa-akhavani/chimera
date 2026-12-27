@@ -25,10 +25,26 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
+from enum import Enum
 
 from ..edges import DIRECT, EdgeFleet
 from .compare import DEFAULT_REPORTABLE, Differential, FindingClass, analyse
 from .verdict import Verdict, WitnessVerdict
+
+
+class PruneScope(str, Enum):
+    """How much of the fleet has to fire before an input stops being mutated.
+
+    See ``FleetDifferential.closes_lineage`` for what each one means and why
+    the choice matters only once there is more than one edge.
+    """
+
+    ANY = "any"
+    REFERENCE = "reference"
+    ALL = "all"
+
+
+PRUNE_SCOPES = tuple(s.value for s in PruneScope)
 
 
 @dataclass
@@ -116,6 +132,40 @@ class FleetDifferential:
     @property
     def is_finding(self) -> bool:
         return bool(self.finding_edges()) or self.has_edge_effect
+
+    def closes_lineage(self, scope: str = PruneScope.REFERENCE) -> bool:
+        """Should this result stop the input from being mutated further?
+
+        Reporting and pruning are separate decisions, and conflating them costs
+        search depth. The pruning rule exists because an input whose *structure*
+        discriminates parsers will mostly re-discriminate them in its children,
+        so descending it re-finds what is already known. That argument is about
+        the input. It is not an argument about an edge.
+
+        ``any``        -- close if any pair fired at all. Conservative, and what
+                          a single-edge campaign has always done.
+        ``reference``  -- close only if the reference edge fired. An edge effect
+                          alone keeps the input open, because "haproxy stripped
+                          a trailing space" is a fact about haproxy and says
+                          nothing about whether this structure is mined out as a
+                          parser discriminator.
+        ``all``        -- close only once every edge has fired. The most
+                          permissive; expect repeat signatures.
+
+        With one edge configured all three are the same rule, because that edge
+        is the reference and an edge effect needs two edges to exist. Runs with
+        no edge layer are therefore unaffected by this setting.
+        """
+        if scope not in PRUNE_SCOPES:
+            raise ValueError(
+                f"unknown prune scope {scope!r}; expected one of {', '.join(PRUNE_SCOPES)}"
+            )
+        firing = set(self.finding_edges())
+        if scope == PruneScope.ANY:
+            return bool(firing) or self.has_edge_effect
+        if scope == PruneScope.ALL:
+            return bool(self.per_edge) and firing == set(self.per_edge)
+        return self.reference in firing
 
     SEVERITY = (
         FindingClass.NONE,

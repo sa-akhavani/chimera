@@ -166,6 +166,12 @@ closes** — nothing descends from it again. That is the plan's rule: once a
 mutation yields something, stop mutating on top of it, or the campaign spends
 its budget re-finding one bug in a thousand costumes.
 
+It closed here because the *parsers* disagreed. Had the only difference been one
+an edge introduced, the default `prune_scope: reference` would have recorded the
+finding and left the node open, because an edge rewriting a request says nothing
+about whether this structure still has parser behaviour to reveal. Single-edge
+runs like this one are unaffected: with one edge every scope is the same rule.
+
 In this run, 260 of 300 candidates were pruned before being sent. That is why
 delivery was 13% and why 18 findings were 18 *distinct* findings.
 

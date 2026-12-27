@@ -130,7 +130,7 @@ Three confirmed problems, two of which currently distort published numbers.
       that exhibits a finding*; that is now `occurrences`, with a column rename
       migration. The fleet are the witnesses.
 - [x] Regression tests: `tests/test_canary_integrity.py` (13),
-      `tests/test_store_migration.py` (4). Suite 125 -> 142.
+      `tests/test_store_migration.py`. Suite 125 -> 142.
 
 ## Open question, not yet decided
 
@@ -162,8 +162,8 @@ truncation. Left as is; the signature damage it used to cause is fixed.
       optionally across every edge. Conflicting-type recovery is reported
       separately from malformed-parameter tolerance.
 - [x] Shared `InterchangeMatrix` with an axis label, `recovered_canary()`.
-- [x] Tests: `test_edges.py` (19), `test_mediatype.py` (14), plus two store
-      tests locking the SCHEMA/`_ADDED_COLUMNS` invariant. Suite 145 -> 177.
+- [x] Tests: `test_edges.py` (19), `test_mediatype.py` (13), plus store tests
+      locking the SCHEMA/`_ADDED_COLUMNS` invariant. Suite 145 -> 177.
 
 **Found by running it:** the first multi-edge campaign produced a real edge
 effect. `boundary=chimeraBOUNDARY` with a trailing space -- PHP's rfc1867
@@ -174,6 +174,48 @@ Two independent implementations, so a class of behaviour rather than a quirk.
 **Still open here:** the *origin-view* oracle class -- comparing what the origin
 received against what the client sent, rather than comparing witnesses to each
 other. Needs an edge that reports its own forwarded bytes.
+
+## 10. Prune scope  ✅ done
+
+The pruning rule's argument is about the input -- a structure that discriminates
+parsers re-discriminates them in its children -- and it does not transfer to an
+edge. Reporting and pruning are now decided separately.
+
+- [x] `FleetDifferential.closes_lineage(scope)` and `PruneScope`: `any`,
+      `reference` (default), `all`. Identical with one edge, so nothing
+      recorded before the edge layer is reinterpreted.
+- [x] `LineageNode.keep_open`: a finding node that stays eligible as a parent
+      and keeps its subtree. Still clustered, counted and reported.
+- [x] `prune_scope` in `CampaignConfig` (validated at construction) and
+      `campaign.yaml`; `chimera fuzz --prune-scope`; `kept_open` in the run
+      summary and in `ledger.stats()`.
+- [x] Tests: `test_prune_scope.py` (23). Suite 177 -> 200.
+
+**Measured**, four matched seeds x 400 iterations behind `direct` + `nginx` +
+`haproxy`: distinct signatures 71 -> 85 from 194 -> 178 deliveries, about +31%
+per delivered input. Almost all of it is `edge_effect`, 15 -> 29; parser classes
+are flat (`content_disagreement` 27 -> 29, `split_accept` 27 -> 26), which is
+what the policy predicts, since those nodes still close at the reference edge.
+Depth moved with it: under `any` no finding came from deeper than generation 3,
+under `reference` every run reached generation 3 or 4. Cost is the predicted
+one and it is small -- occurrences per signature 1.08 -> 1.24.
+
+A single seed says nothing here: the two arms diverge into different random
+walks at the first keep-open decision, and seed 31415 alone showed `reference`
+finding *fewer*. Four seeds is itself thin -- before this number goes in a
+paper it wants more, and ideally a fleet with more than two proxies.
+
+**The one-edge invariant was checked by running it**, not only asserted in a
+unit test: three 250-iteration campaigns at seed 777 restricted to `direct`,
+one per scope, produced byte-identical inputs, statuses and findings.
+
+**Not done, and worth knowing:** nothing bounds how long a kept-open node may
+keep producing the same signature. `max_generation`, shape dedup and
+`exhaustion_patience` bound it indirectly, and the measurement above shows no
+runaway, but a fleet with many edges and a noisy proxy could still re-find one
+edge effect repeatedly. The signal is `occurrences per distinct finding` in the
+run summary; the fix, if it is ever needed, is to close a kept-open node after N
+descendants that add no new signature.
 
 ## Next up
 

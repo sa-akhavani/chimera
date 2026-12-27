@@ -194,3 +194,70 @@ A second effect in the same run, `admitted` rather than `altered`: `go-fiber`
 (fasthttp) rejected an input directly and accepted it behind `haproxy` — but
 not behind `nginx`. The two proxies differ from each other, which is the whole
 reason `software` is recorded per edge.
+
+---
+
+## How much of the fleet has to fire before an input is closed
+
+Chimera never mutates on top of an input that produced a finding. The argument
+for that rule is about the input: a structure that discriminates parsers will
+mostly re-discriminate them in its children, so descending it re-finds what is
+already known, and the lineage ledger is there to stop it.
+
+That argument does not transfer to an edge. "haproxy stripped a trailing space"
+is a fact about haproxy. It says nothing about whether this input's structure
+has been mined out as a parser discriminator, and closing the node on it throws
+away a still-productive branch on the strength of evidence about something
+else. Reporting and pruning are therefore separate decisions: an edge-only
+finding is reported like any other, and `prune_scope` decides whether the
+search may carry on from there.
+
+| scope | closes the input when |
+|---|---|
+| `any` | any pair fired anywhere, including an edge effect |
+| `reference` | the **reference edge** fired — an edge-only finding keeps it open |
+| `all` | every edge fired |
+
+**With one edge all three are the same rule**, because that edge is the
+reference and an edge effect needs two edges to exist. A campaign with no edge
+layer is unaffected by this setting, and runs recorded before it existed are
+not reinterpreted.
+
+A node left open is still a finding: it is clustered, counted and reported. All
+it keeps is its eligibility to be a parent, and its subtree is left alone rather
+than pruned. `chimera fuzz` reports how many were kept, and `ledger.stats()`
+carries `kept_open`.
+
+### What it buys
+
+Four matched seeds, 400 iterations each, the 20-witness fleet behind `direct`,
+`nginx` and `haproxy`:
+
+| | `any` | `reference` |
+|---|---|---|
+| delivered | 194 | 178 |
+| findings | 77 | 105 |
+| **distinct signatures** | **71** | **85** |
+| occurrences per signature | 1.08 | 1.24 |
+| deepest generation to produce a finding | 1, 2, 2, 3 | 3, 4, 4, 4 |
+
+Distinct signatures per delivered input rise about 31%, and the gain is almost
+entirely in one class:
+
+| class | `any` | `reference` |
+|---|---|---|
+| `content_disagreement` | 27 | 29 |
+| `split_accept` | 27 | 26 |
+| **`edge_effect`** | **15** | **29** |
+| `liveness` | 2 | 1 |
+
+Which is what the policy predicts: parser findings are unchanged, because those
+nodes still close at the reference edge. The nodes kept open are the ones that
+moved only an edge, and descending them finds *more distinct edge effects* —
+nearly double. Under `any`, no finding in any of the four runs came from deeper
+than generation 3; under `reference`, every run reached generation 3 or 4.
+
+The cost is the predicted one and it is small: repeats per signature go from
+1.08 to 1.24. Watch `occurrences per distinct finding` in the run summary — a
+large number means the campaign is re-finding the same thing and the scope is
+too permissive for the fleet it is pointed at.

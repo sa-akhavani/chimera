@@ -61,6 +61,18 @@ Shape-coverage dedup and signature clustering layer on top, which is what turns
 finding`; near 1.0 means the rule is working, a large number means it is not and
 the headline count should not be trusted.
 
+**How much of the fleet has to fire** is a separate question from whether the
+result is worth reporting, and `prune_scope` answers it. The rule's argument is
+about the *input* — a structure that discriminates parsers will re-discriminate
+them in its children. That argument does not transfer to an edge: "haproxy
+stripped a trailing space" is a fact about haproxy, not evidence that this
+structure is mined out. The default, `reference`, closes a node only when the
+reference edge fires, so an input that moved only an edge stays open. Measured
+over four matched seeds it raises distinct findings per delivered input by about
+31%, nearly doubling distinct edge effects, at 1.24 repeats per signature
+instead of 1.08. With one edge configured all scopes are the same rule — see
+[docs/edges.md](docs/edges.md).
+
 `chimera fuzz --no-prune` is the ablation arm.
 
 ## The fleet
@@ -221,9 +233,10 @@ Verified end to end on real traffic.
   valid request of each type and insists the canary comes back.
 - A 300-iteration campaign across multipart + XML produced 29 findings, every
   one re-tested 3/3 stable, with parser-independence notes attached.
-- **98 tests** cover the grammar engine, oracle, lineage ledger, replay
-  determinism, method swapping, ambiguity scanning, stability classification,
-  ddmin, and fleet/contract consistency.
+- **200 tests** cover the grammar engine, oracle, lineage ledger, replay
+  determinism, method and Content-Type interchange, the edge layer, prune
+  scope, ambiguity scanning, stability classification, ddmin, schema migration,
+  and fleet/contract consistency.
 - The brain's deterministic half runs (70-RFC fetch, ABNF extraction, ambiguity
   scan, corpus budgeting, section validation). **No synthesis call has been made
   against the API** — that spends money and is the first thing to try next.

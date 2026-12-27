@@ -24,6 +24,7 @@ from rich.table import Table
 
 from .config import CampaignConfig, load_witnesses
 from .grammar import InputTree, Mutator, PlaceholderContext, load_packs
+from .oracle.fleet import PRUNE_SCOPES
 
 app = typer.Typer(add_completion=False, help="Chimera: differential HTTP body-parser fuzzer.")
 witnesses_app = typer.Typer(help="Witness fleet operations.")
@@ -318,7 +319,13 @@ def fuzz(
     iterations: int = typer.Option(None, "--iterations", "-n"),
     name: str = typer.Option(None, "--name"),
     seed: int = typer.Option(None, "--seed"),
-    no_prune: bool = typer.Option(False, "--no-prune", help="Ablation: disable finding-based pruning."),
+    no_prune: bool = typer.Option(False, "--no-prune", help="Ablation: disable lineage descent and shape dedup."),
+    prune_scope: str = typer.Option(
+        None,
+        "--prune-scope",
+        help="How much of the fleet must fire to close an input: "
+        "any | reference | all. Identical with one edge.",
+    ),
 ) -> None:
     """Run a campaign."""
     from .campaign import Campaign
@@ -332,6 +339,13 @@ def fuzz(
         config.name = name
     if seed is not None:
         config.seed_start = seed
+    if prune_scope:
+        if prune_scope not in PRUNE_SCOPES:
+            raise typer.BadParameter(
+                f"unknown prune scope {prune_scope!r}; "
+                f"expected one of {', '.join(PRUNE_SCOPES)}"
+            )
+        config.prune_scope = prune_scope
     if no_prune:
         config.prune_on_finding = False
         config.dedup_shapes = False
@@ -339,8 +353,11 @@ def fuzz(
     campaign = Campaign(config)
     console.print(
         f"campaign [bold]{config.name}[/bold]: pack '{campaign.pack.name}', "
-        f"{len(campaign.endpoints)} witnesses, {config.iterations} iterations\n"
-        f"  pruning {'OFF (ablation)' if no_prune else 'on'}, db {config.db_path()}"
+        f"{len(campaign.endpoints)} endpoints, {config.iterations} iterations\n"
+        f"  descent {'OFF (ablation)' if no_prune else 'on'}, "
+        f"prune scope {config.prune_scope}"
+        f"{' (one edge: all scopes agree)' if len(campaign.edges) == 1 else ''}, "
+        f"db {config.db_path()}"
     )
 
     def progress(result, note):

@@ -82,6 +82,10 @@ class CampaignResult:
     failed: int = 0
     spurious: int = 0
     flaky: int = 0
+    kept_open: int = 0
+    """Findings whose input stayed eligible to be mutated, because the prune
+    scope judged that the fleet had not finished with it. See
+    ``FleetDifferential.closes_lineage``."""
     escalations: int = 0
     exhausted: bool = False
     by_class: dict[str, int] = field(default_factory=dict)
@@ -100,6 +104,11 @@ class CampaignResult:
             f"  stability: {self.flaky} flaky, {self.spurious} never reproduced",
             f"  classes: {classes}",
         ]
+        if self.kept_open:
+            lines.append(
+                f"  lineage: {self.kept_open} finding(s) left open for descent "
+                f"(prune scope did not close them)"
+            )
         if self.exhausted:
             lines.append(
                 "  EXHAUSTED: widening stopped producing new structures. The "
@@ -417,9 +426,18 @@ class Campaign:
                                 )
                             continue
 
+                # Reporting and pruning are different decisions: this is a
+                # finding either way, but only the prune scope decides whether
+                # the input has anything left to give.
+                closes = fleet_diff.closes_lineage(self.config.prune_scope)
                 cluster, is_new = self.ledger.record_finding(
-                    node.input_id, diff.signature, diff.finding_class.value
+                    node.input_id,
+                    diff.signature,
+                    diff.finding_class.value,
+                    keep_open=not closes,
                 )
+                if not closes:
+                    self.result.kept_open += 1
                 self.result.findings += 1
                 self.result.by_class[diff.finding_class.value] = (
                     self.result.by_class.get(diff.finding_class.value, 0) + 1
